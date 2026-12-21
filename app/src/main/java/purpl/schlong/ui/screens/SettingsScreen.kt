@@ -1,0 +1,703 @@
+package purpl.schlong.ui.screens
+
+import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BatteryAlert
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ColorLens
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Dialpad
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import purpl.schlong.data.local.HomeEntity
+import purpl.schlong.data.model.AppConnectionMode
+import purpl.schlong.data.model.LockModelType
+import purpl.schlong.data.model.ThemeMode
+import purpl.schlong.ui.components.ExpressiveSegmentedPicker
+import purpl.schlong.ui.components.IconActionCardItem
+import purpl.schlong.ui.components.IconSquircleBadge
+import purpl.schlong.ui.components.IconToggleCardItem
+import purpl.schlong.ui.components.RoundedCardGroup
+import purpl.schlong.ui.components.segmentedCardShape
+import purpl.schlong.ui.theme.DmMonoFamily
+import purpl.schlong.ui.theme.KeystoneThemeTokens
+import purpl.schlong.ui.viewmodel.KeystoneUiState
+
+@Composable
+fun SettingsScreen(
+    uiState: KeystoneUiState,
+    onSaveConnection: (AppConnectionMode, String, String) -> Unit,
+    onTestBridge: (String, String) -> Unit,
+    onSyncBridge: () -> Unit,
+    onClearBridgeStatus: () -> Unit,
+    onAddHome: (String, String) -> Unit,
+    onDeleteHome: (HomeEntity) -> Unit,
+    onSelectHome: (String) -> Unit,
+    onUpdateNotifications: (Boolean?, Boolean?, Boolean?, Boolean?) -> Unit,
+    onSetThemeMode: (ThemeMode) -> Unit,
+    onSetDynamicColor: (Boolean) -> Unit,
+    onSetHaptics: (Boolean) -> Unit,
+    onEnableDemoSandbox: () -> Unit,
+    onDisableDemoSandbox: () -> Unit,
+    onResetLocalData: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var bridgeUrl by remember(uiState.prefs.bridgeBaseUrl) { mutableStateOf(uiState.prefs.bridgeBaseUrl) }
+    var bridgeToken by remember(uiState.prefs.bridgeToken) { mutableStateOf(uiState.prefs.bridgeToken) }
+    var showToken by remember { mutableStateOf(false) }
+
+    var showAddHomeDialog by remember { mutableStateOf(false) }
+    var showCompatibilitySheet by remember { mutableStateOf(false) }
+    var debugExpanded by remember { mutableStateOf(uiState.prefs.debugDemoEnabled) }
+    var showResetConfirm by remember { mutableStateOf(false) }
+
+    val lockColors = KeystoneThemeTokens.lockColors
+    val supportsDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 128.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        item {
+            Text(
+                text = "Settings",
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            )
+        }
+
+        // Live Bridge connection (production default — clean grouped card)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsGroupLabel("Bridge Server")
+                Surface(
+                    shape = RoundedCornerShape(26.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            IconSquircleBadge(
+                                icon = Icons.Rounded.Hub,
+                                containerColor = if (uiState.prefs.bridgeBaseUrl.isNotBlank()) lockColors.successContainer
+                                else MaterialTheme.colorScheme.primaryContainer,
+                                iconTint = if (uiState.prefs.bridgeBaseUrl.isNotBlank()) lockColors.successAccent
+                                else MaterialTheme.colorScheme.primary,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Schlong Bridge (HTTPS)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = "Connect to your ghcr.io/ypurpl/schlong-bridge container.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = bridgeUrl,
+                            onValueChange = {
+                                bridgeUrl = it
+                                onClearBridgeStatus()
+                            },
+                            label = { Text("HTTPS Bridge URL") },
+                            placeholder = { Text("https://locks.yourdomain.com") },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = DmMonoFamily),
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("bridge_url_input"),
+                        )
+                        OutlinedTextField(
+                            value = bridgeToken,
+                            onValueChange = { bridgeToken = it },
+                            label = { Text("Bearer token") },
+                            singleLine = true,
+                            visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showToken = !showToken }) {
+                                    Icon(
+                                        if (showToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                        contentDescription = "Toggle token visibility",
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        uiState.bridgeTestStatus?.let { status ->
+                            val isSuccess = status.startsWith("Connected")
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isSuccess) lockColors.successContainer else MaterialTheme.colorScheme.errorContainer,
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        if (isSuccess) Icons.Rounded.CheckCircle else Icons.Rounded.Info,
+                                        contentDescription = null,
+                                        tint = if (isSuccess) lockColors.successAccent else MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = status,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isSuccess) lockColors.successAccent else MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(
+                                onClick = { onTestBridge(bridgeUrl, bridgeToken) },
+                                enabled = !uiState.bridgeTesting,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("test_bridge_button"),
+                            ) {
+                                if (uiState.bridgeTesting) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Text("Test")
+                                }
+                            }
+                            Button(
+                                onClick = { onSaveConnection(AppConnectionMode.BRIDGE, bridgeUrl, bridgeToken) },
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("save_bridge_button"),
+                            ) {
+                                Text("Save")
+                            }
+                        }
+
+                        if (uiState.prefs.bridgeBaseUrl.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = onSyncBridge,
+                                enabled = !uiState.bridgeTesting,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("sync_bridge_button"),
+                            ) {
+                                Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Sync locks, codes & logs now")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Homes (Essentials segmented rounded stack)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    SettingsGroupLabel("Homes")
+                    TextButton(onClick = { showAddHomeDialog = true }) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("New")
+                    }
+                }
+                RoundedCardGroup(itemCount = uiState.homes.size) { index, shape ->
+                    val home = uiState.homes[index]
+                    val isActive = home.id == uiState.activeHome?.id
+                    Surface(
+                        shape = shape,
+                        color = if (isActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        else MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(shape)
+                            .clickable { onSelectHome(home.id) },
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            IconSquircleBadge(
+                                icon = Icons.Rounded.Home,
+                                containerColor = if (isActive) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                iconTint = if (isActive) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = home.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = home.addressLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (uiState.homes.size > 1) {
+                                IconButton(onClick = { onDeleteHome(home) }) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Delete ${home.name}",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Appearance (Essentials rounded card stack)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsGroupLabel("Appearance")
+                Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                    Surface(
+                        shape = segmentedCardShape(0, 3),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                IconSquircleBadge(
+                                    icon = Icons.Rounded.Palette,
+                                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                    iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                )
+                                Column {
+                                    Text(
+                                        text = "Theme mode",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = "Follow system or lock light/dark.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            ExpressiveSegmentedPicker(
+                                options = ThemeMode.entries,
+                                selectedOption = uiState.prefs.themeMode,
+                                labelFor = { it.label },
+                                onSelect = onSetThemeMode,
+                            )
+                        }
+                    }
+
+                    IconToggleCardItem(
+                        icon = Icons.Rounded.ColorLens,
+                        title = "Adapt colors to system",
+                        subtitle = if (supportsDynamic) {
+                            "Match your wallpaper's Material You palette instead of the default theme."
+                        } else {
+                            "Available on Android 12 and newer."
+                        },
+                        checked = supportsDynamic && uiState.prefs.dynamicColor,
+                        enabled = supportsDynamic,
+                        shape = segmentedCardShape(1, 3),
+                        onCheckedChange = onSetDynamicColor,
+                        iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        iconTint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("dynamic_color_toggle"),
+                    )
+
+                    IconToggleCardItem(
+                        icon = Icons.Rounded.Vibration,
+                        title = "Tactile lock haptics",
+                        subtitle = "Crisp haptic snap when toggling locks.",
+                        checked = uiState.prefs.hapticFeedback,
+                        shape = segmentedCardShape(2, 3),
+                        onCheckedChange = onSetHaptics,
+                        iconContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+            }
+        }
+
+        // Notifications (Essentials rounded card stack)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsGroupLabel("Notifications")
+                Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                    IconToggleCardItem(
+                        icon = Icons.Rounded.Lock,
+                        title = "Lock & unlock alerts",
+                        subtitle = "Notify when doors change state.",
+                        checked = uiState.prefs.notifyLockUnlock,
+                        shape = segmentedCardShape(0, 4),
+                        onCheckedChange = { onUpdateNotifications(it, null, null, null) },
+                    )
+                    IconToggleCardItem(
+                        icon = Icons.Rounded.Dialpad,
+                        title = "Access code usage",
+                        subtitle = "Alert when a guest PIN is entered.",
+                        checked = uiState.prefs.notifyCodeUsed,
+                        shape = segmentedCardShape(1, 4),
+                        onCheckedChange = { onUpdateNotifications(null, it, null, null) },
+                        iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                        iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
+                    )
+                    IconToggleCardItem(
+                        icon = Icons.Rounded.BatteryAlert,
+                        title = "Low battery warnings",
+                        subtitle = "Advance alert below 20%.",
+                        checked = uiState.prefs.notifyLowBattery,
+                        shape = segmentedCardShape(2, 4),
+                        onCheckedChange = { onUpdateNotifications(null, null, it, null) },
+                        iconContainerColor = lockColors.warningContainer,
+                        iconTint = lockColors.warningAccent,
+                    )
+                    IconToggleCardItem(
+                        icon = Icons.Rounded.Security,
+                        title = "Alarm & lockout events",
+                        subtitle = "High-priority tamper or wrong-PIN alerts.",
+                        checked = uiState.prefs.notifyAlarm,
+                        shape = segmentedCardShape(3, 4),
+                        onCheckedChange = { onUpdateNotifications(null, null, null, it) },
+                        iconContainerColor = MaterialTheme.colorScheme.errorContainer,
+                        iconTint = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
+
+        // Reference info card
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsGroupLabel("Reference")
+                IconActionCardItem(
+                    icon = Icons.Rounded.Info,
+                    title = "Hardware & API compatibility matrix",
+                    subtitle = "Compare Official API, pyschlage cloud, Arrive, and Sense BLE limits.",
+                    shape = RoundedCornerShape(24.dp),
+                    onClick = { showCompatibilitySheet = true },
+                )
+            }
+        }
+
+        // Hidden Debug subsection (collapsed by default — Demo mode lives strictly here!)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                IconActionCardItem(
+                    icon = Icons.Rounded.BugReport,
+                    title = "Debug & sandbox",
+                    subtitle = if (uiState.prefs.debugDemoEnabled) "Demo sandbox currently active"
+                    else "Advanced testing tools",
+                    shape = if (debugExpanded) segmentedCardShape(0, 3) else RoundedCornerShape(24.dp),
+                    iconContainerColor = if (uiState.prefs.debugDemoEnabled) lockColors.warningContainer
+                    else MaterialTheme.colorScheme.surfaceContainerHigh,
+                    iconTint = if (uiState.prefs.debugDemoEnabled) lockColors.warningAccent
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    onClick = { debugExpanded = !debugExpanded },
+                    trailing = {
+                        Icon(
+                            imageVector = if (debugExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            contentDescription = "Expand debug section",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                    modifier = Modifier.testTag("debug_section_toggle"),
+                )
+
+                AnimatedVisibility(
+                    visible = debugExpanded,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically(),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                        IconToggleCardItem(
+                            icon = Icons.Rounded.Science,
+                            title = "Demo sandbox mode",
+                            subtitle = "Load sample homes & simulated locks for offline testing. Turning off clears demo data.",
+                            checked = uiState.prefs.debugDemoEnabled,
+                            shape = segmentedCardShape(1, 3),
+                            iconContainerColor = lockColors.warningContainer,
+                            iconTint = lockColors.warningAccent,
+                            onCheckedChange = { enable ->
+                                if (enable) onEnableDemoSandbox() else onDisableDemoSandbox()
+                            },
+                            modifier = Modifier.testTag("debug_demo_switch"),
+                        )
+                        IconActionCardItem(
+                            icon = Icons.Rounded.DeleteSweep,
+                            title = "Reset local database",
+                            subtitle = "Clear cached homes, locks, codes, and history.",
+                            shape = segmentedCardShape(2, 3),
+                            iconContainerColor = MaterialTheme.colorScheme.errorContainer,
+                            iconTint = MaterialTheme.colorScheme.error,
+                            onClick = { showResetConfirm = true },
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddHomeDialog) {
+        var homeName by remember { mutableStateOf("") }
+        var homeAddress by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddHomeDialog = false },
+            title = { Text("Add a new home") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = homeName,
+                        onValueChange = { homeName = it },
+                        label = { Text("Home name") },
+                        placeholder = { Text("e.g. City Condo") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                    OutlinedTextField(
+                        value = homeAddress,
+                        onValueChange = { homeAddress = it },
+                        label = { Text("Address label") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onAddHome(homeName, homeAddress)
+                        showAddHomeDialog = false
+                    },
+                    enabled = homeName.isNotBlank(),
+                ) { Text("Create") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddHomeDialog = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            title = { Text("Reset local database?") },
+            text = { Text("This clears all cached homes, locks, access codes, and activity history on this device. Your bridge URL and token stay saved.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showResetConfirm = false
+                        onResetLocalData()
+                    }
+                ) {
+                    Text("Reset", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showCompatibilitySheet) {
+        CompatibilityMatrixSheet(onDismiss = { showCompatibilitySheet = false })
+    }
+}
+
+@Composable
+private fun SettingsGroupLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 12.dp),
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CompatibilityMatrixSheet(onDismiss: () -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "Lock compatibility & API paths",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = "Summary of third-party interoperability across supported lock models:",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            RoundedCardGroup(itemCount = LockModelType.entries.size) { index, shape ->
+                val model = LockModelType.entries[index]
+                Surface(
+                    shape = shape,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(model.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "Max PIN codes: ${model.maxCodes} · Alarm: ${if (model.supportsAlarm) "Yes" else "No"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = buildString {
+                                append("Official API: ")
+                                append(if (model.supportsOfficialApi) "Partner only" else "No")
+                                append(" · pyschlage: ")
+                                append(if (model.supportsPyschlage) "Supported" else "No")
+                                append(" · Local BLE: ")
+                                append(if (model.supportsBleLocal) "Yes (uWeave)" else "No")
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Button(
+                onClick = onDismiss,
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+            ) {
+                Text("Got it")
+            }
+        }
+    }
+}

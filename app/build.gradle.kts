@@ -9,11 +9,11 @@ plugins {
 }
 
 android {
-  namespace = "com.example"
+  namespace = "purpl.schlong"
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.aistudio.keystonelock.vxkpmq"
+    applicationId = "purpl.schlong"
     minSdk = 24
     targetSdk = 37
     versionCode = 1

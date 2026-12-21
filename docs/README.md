@@ -122,3 +122,17 @@ The Android app requires `https://` so your bearer token and lock commands stay 
 
 - **Rate limiting:** `CACHE_TTL_SECONDS` is enforced at **≥ 20s** to avoid Schlage account throttling.
 - **Virtual keys:** Account-level virtual key sharing has no public third-party API and is tracked locally in the app only.
+
+---
+
+## Android Release Builds (GitHub Actions)
+
+`.github/workflows/release-android.yml` builds signed release APKs and AABs and publishes them as GitHub Releases whenever you push a `v*` tag (e.g. `git tag v1.0.0 && git push origin v1.0.0`) or run the workflow manually.
+
+Set these repository secrets under **Settings → Secrets and variables → Actions**:
+
+- `KEYSTORE_BASE64` — base64-encoded upload keystore (`base64 -w0 my-upload-key.jks`)
+- `STORE_PASSWORD` — keystore password
+- `KEY_PASSWORD` — key password (for alias `upload`)
+
+> Demo sandbox mode is hidden under **Settings → Debug & sandbox** so normal launches start cleanly in Live Bridge mode.
