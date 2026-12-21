@@ -1,0 +1,46 @@
+<resources>
+    <string name="app_name">Schlong</string>
+
+    <!-- Navigation -->
+    <string name="nav_favorites">Favorites</string>
+    <string name="nav_devices">Devices</string>
+    <string name="nav_codes">Codes</string>
+    <string name="nav_activity">Activity</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Modes & Badges -->
+    <string name="mode_demo">Demo</string>
+    <string name="mode_live">Live</string>
+    <string name="demo_banner_title">Demo Home</string>
+    <string name="demo_banner_subtitle">Interactive sandbox simulating Wi-Fi and Bluetooth locks. Connect a pyschlage bridge in Settings to control real locks.</string>
+
+    <!-- Lock Actions -->
+    <string name="action_lock">Lock</string>
+    <string name="action_unlock">Unlock</string>
+    <string name="action_lock_all">Lock all</string>
+    <string name="action_add_lock">Add lock</string>
+    <string name="action_add_code">New code</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_close">Close</string>
+
+    <!-- States -->
+    <string name="state_locked">Locked</string>
+    <string name="state_unlocked">Unlocked</string>
+    <string name="state_locking">Locking…</string>
+    <string name="state_unlocking">Unlocking…</string>
+    <string name="state_jammed">Jammed</string>
+    <string name="state_offline">Offline</string>
+
+    <!-- Content descriptions -->
+    <string name="cd_home_switcher">Switch home</string>
+    <string name="cd_add_menu">Add lock or home</string>
+    <string name="cd_connection_status">Connection status</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_lock_toggle">Toggle lock state</string>
+    <string name="cd_copy_pin">Copy PIN code</string>
+    <string name="cd_toggle_pin_visibility">Show or hide PIN code</string>
+    <string name="cd_delete_code">Delete access code</string>
+    <string name="cd_refresh">Refresh locks</string>
+</resources>

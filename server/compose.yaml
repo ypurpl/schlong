@@ -1,0 +1,22 @@
+services:
+  schlong-bridge:
+    # After pushing to GHCR via GitHub Actions, replace YOUR_GITHUB_USER and uncomment:
+    # image: ghcr.io/YOUR_GITHUB_USER/schlong-bridge:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: schlong-bridge
+    restart: unless-stopped
+    # Bound to localhost so you expose it strictly over HTTPS via Tailscale Funnel,
+    # Cloudflare Tunnel, or Caddy (no unencrypted public port).
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file:
+      - .env
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

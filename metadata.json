@@ -1,0 +1,6 @@
+{
+  "name": "Schlong",
+  "description": "Smart lock controller inspired by Google Home with Material 3 Expressive design, multi-home management, scheduled access codes, activity logs, lock settings, and self-hosted bridge support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

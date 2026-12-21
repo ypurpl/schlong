@@ -1,0 +1,99 @@
+package com.example.data.local
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.AppConnectionMode
+import com.example.data.model.ThemeMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "keystone_prefs")
+
+data class UserPrefs(
+    val selectedHomeId: String = "home_main",
+    val connectionMode: AppConnectionMode = AppConnectionMode.DEMO,
+    val bridgeBaseUrl: String = "",
+    val bridgeToken: String = "",
+    val notifyLockUnlock: Boolean = true,
+    val notifyCodeUsed: Boolean = true,
+    val notifyLowBattery: Boolean = true,
+    val notifyAlarm: Boolean = true,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val dynamicColor: Boolean = false,
+    val hapticFeedback: Boolean = true,
+)
+
+class AppPreferences(private val context: Context) {
+    private object Keys {
+        val SELECTED_HOME_ID = stringPreferencesKey("selected_home_id")
+        val CONNECTION_MODE = stringPreferencesKey("connection_mode")
+        val BRIDGE_BASE_URL = stringPreferencesKey("bridge_base_url")
+        val BRIDGE_TOKEN = stringPreferencesKey("bridge_token")
+        val NOTIFY_LOCK_UNLOCK = booleanPreferencesKey("notify_lock_unlock")
+        val NOTIFY_CODE_USED = booleanPreferencesKey("notify_code_used")
+        val NOTIFY_LOW_BATTERY = booleanPreferencesKey("notify_low_battery")
+        val NOTIFY_ALARM = booleanPreferencesKey("notify_alarm")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+        val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
+    }
+
+    val prefs: Flow<UserPrefs> = context.dataStore.data.map { p ->
+        UserPrefs(
+            selectedHomeId = p[Keys.SELECTED_HOME_ID] ?: "home_main",
+            connectionMode = AppConnectionMode.fromName(p[Keys.CONNECTION_MODE] ?: AppConnectionMode.DEMO.name),
+            bridgeBaseUrl = p[Keys.BRIDGE_BASE_URL] ?: "",
+            bridgeToken = p[Keys.BRIDGE_TOKEN] ?: "",
+            notifyLockUnlock = p[Keys.NOTIFY_LOCK_UNLOCK] ?: true,
+            notifyCodeUsed = p[Keys.NOTIFY_CODE_USED] ?: true,
+            notifyLowBattery = p[Keys.NOTIFY_LOW_BATTERY] ?: true,
+            notifyAlarm = p[Keys.NOTIFY_ALARM] ?: true,
+            themeMode = ThemeMode.fromName(p[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name),
+            dynamicColor = p[Keys.DYNAMIC_COLOR] ?: false,
+            hapticFeedback = p[Keys.HAPTIC_FEEDBACK] ?: true,
+        )
+    }
+
+    suspend fun setSelectedHomeId(homeId: String) {
+        context.dataStore.edit { it[Keys.SELECTED_HOME_ID] = homeId }
+    }
+
+    suspend fun setConnectionConfig(mode: AppConnectionMode, baseUrl: String, token: String) {
+        context.dataStore.edit {
+            it[Keys.CONNECTION_MODE] = mode.name
+            it[Keys.BRIDGE_BASE_URL] = baseUrl.trim()
+            it[Keys.BRIDGE_TOKEN] = token.trim()
+        }
+    }
+
+    suspend fun setNotificationPrefs(
+        lockUnlock: Boolean? = null,
+        codeUsed: Boolean? = null,
+        lowBattery: Boolean? = null,
+        alarm: Boolean? = null,
+    ) {
+        context.dataStore.edit { p ->
+            lockUnlock?.let { p[Keys.NOTIFY_LOCK_UNLOCK] = it }
+            codeUsed?.let { p[Keys.NOTIFY_CODE_USED] = it }
+            lowBattery?.let { p[Keys.NOTIFY_LOW_BATTERY] = it }
+            alarm?.let { p[Keys.NOTIFY_ALARM] = it }
+        }
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setDynamicColor(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled }
+    }
+
+    suspend fun setHapticFeedback(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.HAPTIC_FEEDBACK] = enabled }
+    }
+}
