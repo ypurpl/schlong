@@ -21,15 +21,9 @@ Self-hosted HTTPS bridge so the **Schlong** Android app can lock/unlock Wi-Fi Sc
    - Enter your `https://...` URL and `BRIDGE_TOKEN`
    - Tap **Test**, then **Save & use**, then **Sync locks**
 
-## Publish to GHCR
+## Maintenance & Full Guide
 
-Push this repo to GitHub — `.github/workflows/publish-bridge-ghcr.yml` automatically builds `linux/amd64` and `linux/arm64` images and publishes to:
-
-```text
-ghcr.io/<your-github-username>/schlong-bridge:latest
-```
-
-Make sure the package visibility in GitHub Packages is set to **private** (or log in via `podman login ghcr.io` / `docker login ghcr.io`).
+See [`docs/README.md`](../docs/README.md) and [`docs/compose.example.yaml`](../docs/compose.example.yaml) for the streamlined GHCR deployment, HTTPS proxy options, updates, and troubleshooting.
 
 ## Lower-Maintenance Alternative
 

@@ -1,5 +1,5 @@
-# Example compose file for running Schlong Bridge with Docker Compose or Podman Compose.
-# Copy to compose.yaml next to your .env file (see ../server/.env.example).
+# Example compose file for running the published Schlong Bridge image
+# with Docker Compose or Podman Compose.
 #
 # Standard (Tailscale Funnel / Cloudflare Tunnel):
 #   docker compose up -d
@@ -11,10 +11,6 @@
 services:
   schlong-bridge:
     image: ghcr.io/YOUR_GITHUB_USER/schlong-bridge:latest
-    # Uncomment to build locally instead of pulling from GHCR:
-    # build:
-    #   context: ../server
-    #   dockerfile: Dockerfile
     container_name: schlong-bridge
     restart: unless-stopped
     env_file:
