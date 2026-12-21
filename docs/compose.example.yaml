@@ -1,0 +1,65 @@
+# Example compose file for running Schlong Bridge with Docker Compose or Podman Compose.
+# Copy to compose.yaml next to your .env file (see ../server/.env.example).
+#
+# Standard (Tailscale Funnel / Cloudflare Tunnel):
+#   docker compose up -d
+#   podman compose up -d
+#
+# With bundled Caddy automatic HTTPS reverse proxy (requires Caddyfile + BRIDGE_DOMAIN in .env):
+#   docker compose --profile caddy up -d
+
+services:
+  schlong-bridge:
+    image: ghcr.io/YOUR_GITHUB_USER/schlong-bridge:latest
+    # Uncomment to build locally instead of pulling from GHCR:
+    # build:
+    #   context: ../server
+    #   dockerfile: Dockerfile
+    container_name: schlong-bridge
+    restart: unless-stopped
+    env_file:
+      - .env
+    # Bind strictly to localhost so unencrypted traffic is never exposed to the LAN/internet.
+    ports:
+      - "127.0.0.1:8000:8000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s=socket.create_connection(('127.0.0.1', 8000), 3); s.close()"]
+      interval: 60s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+  # Optional automatic HTTPS reverse proxy (activated via: --profile caddy)
+  caddy:
+    image: caddy:2-alpine
+    container_name: schlong-caddy
+    profiles: ["caddy"]
+    restart: unless-stopped
+    depends_on:
+      schlong-bridge:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - BRIDGE_DOMAIN=${BRIDGE_DOMAIN:-locks.example.com}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:
