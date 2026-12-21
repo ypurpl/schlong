@@ -169,6 +169,8 @@ private fun KeystoneApp(
                                 KeystoneTab.FAVORITES -> FavoritesScreen(
                                     uiState = uiState,
                                     columns = gridColumns,
+                                    isRefreshing = uiState.isSyncing,
+                                    onRefresh = viewModel::refreshFromBridge,
                                     onToggleLock = viewModel::toggleLock,
                                     onOpenLockDetail = viewModel::openLockDetail,
                                     onLockAll = viewModel::lockAll,
@@ -179,6 +181,8 @@ private fun KeystoneApp(
 
                                 KeystoneTab.DEVICES -> DevicesScreen(
                                     uiState = uiState,
+                                    isRefreshing = uiState.isSyncing,
+                                    onRefresh = viewModel::refreshFromBridge,
                                     onToggleLock = viewModel::toggleLock,
                                     onOpenLockDetail = viewModel::openLockDetail,
                                     onAddLock = { showAddLockSheet = true },
@@ -241,6 +245,8 @@ private fun KeystoneApp(
                 codes = uiState.codes.filter { it.lockId == selectedLock.id },
                 events = uiState.events.filter { it.lockId == selectedLock.id },
                 hapticsEnabled = uiState.prefs.hapticFeedback,
+                isRefreshing = uiState.isSyncing,
+                onRefresh = viewModel::refreshFromBridge,
                 onBack = viewModel::closeLockDetail,
                 onToggleLock = { viewModel.toggleLock(selectedLock) },
                 onToggleFavorite = { viewModel.toggleFavorite(selectedLock) },

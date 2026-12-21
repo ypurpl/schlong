@@ -51,6 +51,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -76,9 +77,12 @@ import purpl.schlong.ui.theme.KeystoneThemeTokens
 import purpl.schlong.ui.util.Formatters
 import purpl.schlong.ui.viewmodel.KeystoneUiState
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DevicesScreen(
     uiState: KeystoneUiState,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
     onToggleLock: (LockEntity) -> Unit,
     onOpenLockDetail: (String) -> Unit,
     onAddLock: () -> Unit,
@@ -107,13 +111,19 @@ fun DevicesScreen(
             )
         },
     ) { innerPadding ->
-        LazyColumn(
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 128.dp),
-            verticalArrangement = Arrangement.spacedBy(2.5.dp),
+                .padding(innerPadding)
+                .testTag("devices_pull_refresh"),
         ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 128.dp),
+                verticalArrangement = Arrangement.spacedBy(2.5.dp),
+            ) {
             item {
                 Text(
                     text = "Devices",
@@ -305,6 +315,7 @@ fun DevicesScreen(
                     }
                 }
             }
+        }
         }
     }
 }

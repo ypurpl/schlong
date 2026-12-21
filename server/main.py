@@ -34,6 +34,10 @@ SCHLAGE_EMAIL = os.getenv("SCHLAGE_EMAIL", "").strip()
 SCHLAGE_PASSWORD = os.getenv("SCHLAGE_PASSWORD", "")
 BRIDGE_TOKEN = os.getenv("BRIDGE_TOKEN", "").strip()
 CACHE_TTL_SECONDS = max(20, int(os.getenv("CACHE_TTL_SECONDS", "30")))
+MIN_COMMAND_INTERVAL_SECONDS = max(2.0, float(os.getenv("MIN_COMMAND_INTERVAL_SECONDS", "2.0")))
+VERIFY_INITIAL_DELAY_SECONDS = 1.5
+VERIFY_RETRY_DELAY_SECONDS = 1.5
+VERIFY_MAX_ATTEMPTS = 3
 
 
 def _safe_id(lock: Any) -> str:
@@ -83,6 +87,7 @@ class BridgeState:
         self._client: Optional[Schlage] = None
         self._locks_cache: dict[str, Any] = {}
         self._cache_ts: float = 0.0
+        self._last_command_ts: dict[str, float] = {}
 
     def _connect_sync(self) -> Schlage:
         if not SCHLAGE_EMAIL or not SCHLAGE_PASSWORD:
@@ -134,8 +139,20 @@ class BridgeState:
 
     async def set_locked(self, lock_id: str, locked: bool) -> dict[str, Any]:
         async with self._lock:
+            now = time.monotonic()
+            last_ts = self._last_command_ts.get(lock_id, 0.0)
+            remaining = MIN_COMMAND_INTERVAL_SECONDS - (now - last_ts)
+            if last_ts > 0.0 and remaining > 0.0:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=f"Lock command sent too quickly. Wait {remaining:.1f}s and try again.",
+                )
+
             locks = await asyncio.to_thread(self._refresh_locks_sync, False)
             lock = locks.get(lock_id)
+            if lock is None:
+                locks = await asyncio.to_thread(self._refresh_locks_sync, True)
+                lock = locks.get(lock_id)
             if lock is None:
                 raise HTTPException(status_code=404, detail="Lock not found")
 
@@ -156,10 +173,43 @@ class BridgeState:
                     return target
                 return lock
 
+            self._last_command_ts[lock_id] = time.monotonic()
             updated = await asyncio.to_thread(_act)
-            self._cache_ts = time.monotonic()
-            logger.info("Lock state updated (id=%s, locked=%s)", lock_id, locked)
-            return _serialize_lock(updated)
+            self._last_command_ts[lock_id] = time.monotonic()
+
+            confirmed = False
+            actual = updated
+            for attempt in range(VERIFY_MAX_ATTEMPTS):
+                await asyncio.sleep(
+                    VERIFY_INITIAL_DELAY_SECONDS if attempt == 0 else VERIFY_RETRY_DELAY_SECONDS
+                )
+                refreshed = await asyncio.to_thread(self._refresh_locks_sync, True)
+                candidate = refreshed.get(lock_id)
+                if candidate is not None:
+                    actual = candidate
+                    is_locked = bool(getattr(actual, "is_locked", False))
+                    is_jammed = bool(getattr(actual, "is_jammed", False))
+                    if is_jammed:
+                        confirmed = False
+                        break
+                    if is_locked == locked:
+                        confirmed = True
+                        break
+
+            serialized = _serialize_lock(actual)
+            logger.info(
+                "Lock command finished (id=%s, requested_locked=%s, actual_locked=%s, jammed=%s, confirmed=%s)",
+                lock_id,
+                locked,
+                serialized["is_locked"],
+                serialized["is_jammed"],
+                confirmed,
+            )
+            return {
+                "status": ("locked" if locked else "unlocked") if confirmed else "unconfirmed",
+                "confirmed": confirmed,
+                "lock": serialized,
+            }
 
     async def list_codes(self, lock_id: str) -> list[dict[str, Any]]:
         async with self._lock:
@@ -348,8 +398,7 @@ async def list_locks(refresh: bool = Query(default=False)) -> list[dict[str, Any
 @app.post("/lock/{lock_id}", dependencies=[Depends(require_bearer_token)])
 async def lock_door(lock_id: str) -> dict[str, Any]:
     try:
-        result = await state.set_locked(lock_id, locked=True)
-        return {"status": "locked", "lock": result}
+        return await state.set_locked(lock_id, locked=True)
     except Exception as exc:
         raise _handle_schlage_error(exc)
 
@@ -357,8 +406,7 @@ async def lock_door(lock_id: str) -> dict[str, Any]:
 @app.post("/unlock/{lock_id}", dependencies=[Depends(require_bearer_token)])
 async def unlock_door(lock_id: str) -> dict[str, Any]:
     try:
-        result = await state.set_locked(lock_id, locked=False)
-        return {"status": "unlocked", "lock": result}
+        return await state.set_locked(lock_id, locked=False)
     except Exception as exc:
         raise _handle_schlage_error(exc)
 

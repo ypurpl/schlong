@@ -17,13 +17,17 @@ import purpl.schlong.data.model.LockState
 import purpl.schlong.data.model.ScheduleType
 import purpl.schlong.data.model.ThemeMode
 import purpl.schlong.data.model.VirtualKeyRole
+import purpl.schlong.data.remote.BridgeApiService
 import purpl.schlong.data.remote.BridgeClientFactory
 import purpl.schlong.data.remote.CreateCodeRequestDto
+import purpl.schlong.data.remote.RemoteLockDto
 import purpl.schlong.data.remote.UpdateSettingsRequestDto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
 
@@ -36,6 +40,9 @@ class SmartLockRepository(
     private val db: KeystoneDatabase,
     private val prefs: AppPreferences,
 ) {
+    private val commandMutex = Mutex()
+    private val inFlightLocks = mutableSetOf<String>()
+
     val userPrefs: Flow<UserPrefs> = prefs.prefs
     val homes: Flow<List<HomeEntity>> = db.homeDao().observeHomes()
     val allLocks: Flow<List<LockEntity>> = db.lockDao().observeAllLocks()
@@ -138,43 +145,10 @@ class SmartLockRepository(
             val remoteLocks = locksRes.body().orEmpty()
             val now = System.currentTimeMillis()
             for (dto in remoteLocks) {
-                val model = when {
-                    dto.model?.contains("Plus", ignoreCase = true) == true -> LockModelType.ENCODE_PLUS
-                    dto.model?.contains("Lever", ignoreCase = true) == true -> LockModelType.ENCODE_LEVER
-                    dto.model?.contains("Sense Pro", ignoreCase = true) == true -> LockModelType.SENSE_PRO
-                    dto.model?.contains("Arrive", ignoreCase = true) == true -> LockModelType.ARRIVE
-                    else -> LockModelType.ENCODE_DEADBOLT
+                val isInFlight = commandMutex.withLock { inFlightLocks.contains(dto.id) }
+                if (!isInFlight) {
+                    upsertLockFromDto(dto = dto, homeId = homeId, now = now, changedBy = "Bridge sync")
                 }
-                val state = when {
-                    dto.is_jammed -> LockState.JAMMED
-                    dto.is_locked -> LockState.LOCKED
-                    else -> LockState.UNLOCKED
-                }
-                val existing = db.lockDao().getLockById(dto.id)
-                val entity = LockEntity(
-                    id = dto.id,
-                    homeId = homeId,
-                    name = dto.name,
-                    room = existing?.room ?: "Synced",
-                    modelType = model.name,
-                    lockState = state.name,
-                    batteryPercent = dto.battery_level.coerceIn(0, 100),
-                    signalDbm = existing?.signalDbm ?: -58,
-                    isFavorite = existing?.isFavorite ?: true,
-                    autoLockSeconds = dto.auto_lock_time ?: existing?.autoLockSeconds ?: 60,
-                    lockAndLeaveEnabled = dto.lock_and_leave ?: existing?.lockAndLeaveEnabled ?: true,
-                    beeperEnabled = dto.beeper_enabled ?: existing?.beeperEnabled ?: true,
-                    alarmMode = existing?.alarmMode ?: AlarmMode.OFF.name,
-                    alarmSensitivity = existing?.alarmSensitivity ?: 3,
-                    notifyOnLockUnlock = existing?.notifyOnLockUnlock ?: true,
-                    notifyOnCodeUsed = existing?.notifyOnCodeUsed ?: true,
-                    notifyOnLowBattery = existing?.notifyOnLowBattery ?: true,
-                    firmwareVersion = dto.firmware_version ?: existing?.firmwareVersion ?: "Unknown",
-                    serialNumber = existing?.serialNumber ?: dto.id.take(12),
-                    lastChangedAt = now,
-                    lastChangedBy = "Bridge sync",
-                )
-                db.lockDao().insertLock(entity)
 
                 runCatching { api.listAccessCodes(dto.id) }.getOrNull()?.body()?.let { remoteCodes ->
                     val codeEntities = remoteCodes.filter { it.code.isNotBlank() }.map { c ->
@@ -224,58 +198,237 @@ class SmartLockRepository(
         }
     }
 
+    private fun mapDtoState(dto: RemoteLockDto): LockState = when {
+        dto.is_jammed -> LockState.JAMMED
+        dto.is_locked -> LockState.LOCKED
+        else -> LockState.UNLOCKED
+    }
+
+    private suspend fun upsertLockFromDto(
+        dto: RemoteLockDto,
+        homeId: String,
+        now: Long,
+        changedBy: String,
+    ): LockEntity {
+        val model = when {
+            dto.model?.contains("Plus", ignoreCase = true) == true -> LockModelType.ENCODE_PLUS
+            dto.model?.contains("Lever", ignoreCase = true) == true -> LockModelType.ENCODE_LEVER
+            dto.model?.contains("Sense Pro", ignoreCase = true) == true -> LockModelType.SENSE_PRO
+            dto.model?.contains("Arrive", ignoreCase = true) == true -> LockModelType.ARRIVE
+            else -> LockModelType.ENCODE_DEADBOLT
+        }
+        val state = mapDtoState(dto)
+        val existing = db.lockDao().getLockById(dto.id)
+        val stateChanged = existing == null || existing.lockState != state.name
+        val entity = LockEntity(
+            id = dto.id,
+            homeId = existing?.homeId ?: homeId,
+            name = dto.name,
+            room = existing?.room ?: "Synced",
+            modelType = model.name,
+            lockState = state.name,
+            batteryPercent = dto.battery_level.coerceIn(0, 100),
+            signalDbm = existing?.signalDbm ?: -58,
+            isFavorite = existing?.isFavorite ?: true,
+            autoLockSeconds = dto.auto_lock_time ?: existing?.autoLockSeconds ?: 60,
+            lockAndLeaveEnabled = dto.lock_and_leave ?: existing?.lockAndLeaveEnabled ?: true,
+            beeperEnabled = dto.beeper_enabled ?: existing?.beeperEnabled ?: true,
+            alarmMode = existing?.alarmMode ?: AlarmMode.OFF.name,
+            alarmSensitivity = existing?.alarmSensitivity ?: 3,
+            notifyOnLockUnlock = existing?.notifyOnLockUnlock ?: true,
+            notifyOnCodeUsed = existing?.notifyOnCodeUsed ?: true,
+            notifyOnLowBattery = existing?.notifyOnLowBattery ?: true,
+            firmwareVersion = dto.firmware_version ?: existing?.firmwareVersion ?: "Unknown",
+            serialNumber = existing?.serialNumber ?: dto.id.take(12),
+            lastChangedAt = if (stateChanged) now else existing.lastChangedAt,
+            lastChangedBy = if (stateChanged) changedBy else existing.lastChangedBy,
+        )
+        db.lockDao().insertLock(entity)
+        return entity
+    }
+
+    private suspend fun fetchSingleLockFromBridge(
+        api: BridgeApiService,
+        lockId: String,
+    ): RemoteLockDto? = runCatching {
+        val res = api.listLocks(refresh = true)
+        if (res.isSuccessful) res.body()?.firstOrNull { it.id == lockId } else null
+    }.getOrNull()
+
     suspend fun toggleLock(lock: LockEntity): Result<LockState> = withContext(Dispatchers.IO) {
-        val current = LockState.fromName(lock.lockState)
-        if (current == LockState.OFFLINE) {
-            return@withContext Result.failure(IllegalStateException("${lock.name} is offline."))
-        }
-        val targetLocked = current != LockState.LOCKED
-        val targetState = if (targetLocked) LockState.LOCKED else LockState.UNLOCKED
-        val transitionState = if (targetLocked) LockState.LOCKING else LockState.UNLOCKING
-        val now = System.currentTimeMillis()
-
-        db.lockDao().updateLock(lock.copy(lockState = transitionState.name))
-
-        val currentPrefs = prefs.prefs.first()
-        if (currentPrefs.connectionMode == AppConnectionMode.BRIDGE && currentPrefs.bridgeBaseUrl.isNotBlank()) {
-            val api = BridgeClientFactory.create(currentPrefs.bridgeBaseUrl, currentPrefs.bridgeToken)
-                .getOrElse {
-                    db.lockDao().updateLock(lock)
-                    return@withContext Result.failure(it)
-                }
-            try {
-                val response = if (targetLocked) api.lock(lock.id) else api.unlock(lock.id)
-                if (!response.isSuccessful) {
-                    db.lockDao().updateLock(lock)
-                    return@withContext Result.failure(IllegalStateException("Bridge error HTTP ${response.code()}"))
-                }
-            } catch (e: Exception) {
-                db.lockDao().updateLock(lock)
-                return@withContext Result.failure(IllegalStateException("Connection failed: ${e.localizedMessage ?: "unreachable"}"))
+        val acquired = commandMutex.withLock {
+            if (inFlightLocks.contains(lock.id)) false
+            else {
+                inFlightLocks.add(lock.id)
+                true
             }
-        } else {
-            delay(520)
+        }
+        if (!acquired) {
+            return@withContext Result.failure(
+                IllegalStateException("${lock.name} is already updating — wait a moment.")
+            )
         }
 
-        val updated = lock.copy(
-            lockState = targetState.name,
-            lastChangedAt = System.currentTimeMillis(),
-            lastChangedBy = if (currentPrefs.connectionMode == AppConnectionMode.BRIDGE) "Bridge API" else "You",
-        )
-        db.lockDao().updateLock(updated)
-        db.activityEventDao().insertEvent(
-            ActivityEventEntity(
-                id = UUID.randomUUID().toString(),
-                homeId = lock.homeId,
-                lockId = lock.id,
-                lockName = lock.name,
-                eventType = if (targetLocked) EventType.LOCKED.name else EventType.UNLOCKED.name,
-                message = if (targetLocked) "Locked via Schlong" else "Unlocked via Schlong",
-                actor = "You",
-                timestamp = System.currentTimeMillis(),
-            )
-        )
-        Result.success(targetState)
+        try {
+            val freshLock = db.lockDao().getLockById(lock.id) ?: lock
+            val current = LockState.fromName(freshLock.lockState)
+            if (current == LockState.OFFLINE) {
+                return@withContext Result.failure(IllegalStateException("${freshLock.name} is offline."))
+            }
+            if (current == LockState.LOCKING || current == LockState.UNLOCKING) {
+                return@withContext Result.failure(
+                    IllegalStateException("${freshLock.name} is still updating — wait a moment.")
+                )
+            }
+
+            val targetLocked = current != LockState.LOCKED
+            val targetState = if (targetLocked) LockState.LOCKED else LockState.UNLOCKED
+            val transitionState = if (targetLocked) LockState.LOCKING else LockState.UNLOCKING
+
+            db.lockDao().updateLock(freshLock.copy(lockState = transitionState.name))
+
+            val currentPrefs = prefs.prefs.first()
+            if (currentPrefs.connectionMode == AppConnectionMode.BRIDGE && currentPrefs.bridgeBaseUrl.isNotBlank()) {
+                val api = BridgeClientFactory.create(currentPrefs.bridgeBaseUrl, currentPrefs.bridgeToken)
+                    .getOrElse {
+                        db.lockDao().updateLock(freshLock)
+                        return@withContext Result.failure(it)
+                    }
+                val response = try {
+                    if (targetLocked) api.lock(freshLock.id) else api.unlock(freshLock.id)
+                } catch (e: Exception) {
+                    val actualDto = fetchSingleLockFromBridge(api, freshLock.id)
+                    if (actualDto != null) {
+                        upsertLockFromDto(actualDto, freshLock.homeId, System.currentTimeMillis(), "Bridge sync")
+                    } else {
+                        db.lockDao().updateLock(freshLock)
+                    }
+                    return@withContext Result.failure(
+                        IllegalStateException("Connection failed: ${e.localizedMessage ?: "unreachable"}")
+                    )
+                }
+
+                if (!response.isSuccessful) {
+                    val actualDto = fetchSingleLockFromBridge(api, freshLock.id)
+                    if (actualDto != null) {
+                        upsertLockFromDto(actualDto, freshLock.homeId, System.currentTimeMillis(), "Bridge sync")
+                    } else {
+                        db.lockDao().updateLock(freshLock)
+                    }
+                    val message = if (response.code() == 429) {
+                        "Too fast — wait a moment before toggling ${freshLock.name} again."
+                    } else {
+                        "Bridge error HTTP ${response.code()}"
+                    }
+                    return@withContext Result.failure(IllegalStateException(message))
+                }
+
+                val body = response.body()
+                var verifiedDto: RemoteLockDto? = if (body?.confirmed != null && body.lock != null) {
+                    body.lock
+                } else {
+                    null
+                }
+
+                // If talking to an older bridge image without server-side confirmation, poll directly.
+                if (verifiedDto == null) {
+                    for (attempt in 0 until 3) {
+                        delay(1500L)
+                        val polled = fetchSingleLockFromBridge(api, freshLock.id)
+                        if (polled != null) {
+                            verifiedDto = polled
+                            val polledState = mapDtoState(polled)
+                            if (polledState == targetState || polledState == LockState.JAMMED) {
+                                break
+                            }
+                        }
+                    }
+                }
+
+                val finalDto = verifiedDto
+                if (finalDto == null) {
+                    db.lockDao().updateLock(freshLock)
+                    return@withContext Result.failure(
+                        IllegalStateException("Could not verify ${freshLock.name} status. Pull down to sync.")
+                    )
+                }
+
+                val actualState = mapDtoState(finalDto)
+                val now = System.currentTimeMillis()
+                upsertLockFromDto(
+                    dto = finalDto,
+                    homeId = freshLock.homeId,
+                    now = now,
+                    changedBy = if (actualState == targetState) "Bridge API" else "Bridge sync",
+                )
+
+                return@withContext when {
+                    actualState == LockState.JAMMED -> {
+                        db.activityEventDao().insertEvent(
+                            ActivityEventEntity(
+                                id = UUID.randomUUID().toString(),
+                                homeId = freshLock.homeId,
+                                lockId = freshLock.id,
+                                lockName = freshLock.name,
+                                eventType = EventType.ALARM.name,
+                                message = "${freshLock.name} reported jammed",
+                                actor = "Bridge",
+                                timestamp = now,
+                            )
+                        )
+                        Result.failure(IllegalStateException("${freshLock.name} reported jammed — check the door."))
+                    }
+                    actualState != targetState -> {
+                        val actionVerb = if (targetLocked) "locking" else "unlocking"
+                        Result.failure(
+                            IllegalStateException(
+                                "${freshLock.name} did not confirm $actionVerb — still ${actualState.label.lowercase()}."
+                            )
+                        )
+                    }
+                    else -> {
+                        db.activityEventDao().insertEvent(
+                            ActivityEventEntity(
+                                id = UUID.randomUUID().toString(),
+                                homeId = freshLock.homeId,
+                                lockId = freshLock.id,
+                                lockName = freshLock.name,
+                                eventType = if (targetLocked) EventType.LOCKED.name else EventType.UNLOCKED.name,
+                                message = if (targetLocked) "Locked via Schlong" else "Unlocked via Schlong",
+                                actor = "You",
+                                timestamp = now,
+                            )
+                        )
+                        Result.success(actualState)
+                    }
+                }
+            } else {
+                delay(520)
+                val now = System.currentTimeMillis()
+                db.lockDao().updateLock(
+                    freshLock.copy(
+                        lockState = targetState.name,
+                        lastChangedAt = now,
+                        lastChangedBy = "You",
+                    )
+                )
+                db.activityEventDao().insertEvent(
+                    ActivityEventEntity(
+                        id = UUID.randomUUID().toString(),
+                        homeId = freshLock.homeId,
+                        lockId = freshLock.id,
+                        lockName = freshLock.name,
+                        eventType = if (targetLocked) EventType.LOCKED.name else EventType.UNLOCKED.name,
+                        message = if (targetLocked) "Locked via Schlong" else "Unlocked via Schlong",
+                        actor = "You",
+                        timestamp = now,
+                    )
+                )
+                return@withContext Result.success(targetState)
+            }
+        } finally {
+            commandMutex.withLock { inFlightLocks.remove(lock.id) }
+        }
     }
 
     suspend fun lockAllInHome(homeId: String): Int = withContext(Dispatchers.IO) {

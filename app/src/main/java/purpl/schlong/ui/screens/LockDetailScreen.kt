@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,6 +62,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -89,12 +91,15 @@ import purpl.schlong.ui.theme.DmMonoFamily
 import purpl.schlong.ui.theme.KeystoneThemeTokens
 import purpl.schlong.ui.util.Formatters
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LockDetailScreen(
     lock: LockEntity,
     codes: List<AccessCodeEntity>,
     events: List<ActivityEventEntity>,
     hapticsEnabled: Boolean,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
     onBack: () -> Unit,
     onToggleLock: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -193,11 +198,18 @@ fun LockDetailScreen(
             }
         }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("detail_pull_refresh"),
         ) {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
             // Iconic Google Home giant tactile lock/unlock controller
             item {
                 Surface(
@@ -260,7 +272,7 @@ fun LockDetailScreen(
                                     color = if (isLocked) lockColors.lockedOn else lockColors.unlockedOn,
                                 )
                                 Text(
-                                    text = if (isTransitioning) "Sending…"
+                                    text = if (isTransitioning) "Verifying…"
                                     else if (isLocked) "Tap to unlock"
                                     else "Tap to lock",
                                     style = MaterialTheme.typography.labelMedium,
@@ -665,6 +677,7 @@ fun LockDetailScreen(
                     }
                 }
             }
+        }
         }
     }
 

@@ -56,6 +56,8 @@ data class RemoteLogDto(
 @JsonClass(generateAdapter = true)
 data class ActionResponseDto(
     val status: String? = null,
+    val lock: RemoteLockDto? = null,
+    val confirmed: Boolean? = null,
 )
 
 @JsonClass(generateAdapter = true)

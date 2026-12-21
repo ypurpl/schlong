@@ -45,6 +45,7 @@ data class KeystoneUiState(
     val bridgeTestStatus: String? = null,
     val bridgeTesting: Boolean = false,
     val isLockingAll: Boolean = false,
+    val isSyncing: Boolean = false,
 ) {
     val lockedCount: Int get() = locks.count { LockState.fromName(it.lockState) == LockState.LOCKED }
     val unlockedCount: Int get() = locks.count { LockState.fromName(it.lockState) == LockState.UNLOCKED }
@@ -64,6 +65,7 @@ class KeystoneViewModel(application: Application) : AndroidViewModel(application
     private val _bridgeTestStatus = MutableStateFlow<String?>(null)
     private val _bridgeTesting = MutableStateFlow(false)
     private val _isLockingAll = MutableStateFlow(false)
+    private val _isSyncing = MutableStateFlow(false)
 
     private val _selectedLockId = MutableStateFlow<String?>(null)
     val selectedLockId: StateFlow<String?> = _selectedLockId.asStateFlow()
@@ -109,11 +111,18 @@ class KeystoneViewModel(application: Application) : AndroidViewModel(application
                         events = events,
                     )
                 }
-                combine(dataFlow, _bridgeTestStatus, _bridgeTesting, _isLockingAll) { base, testStatus, testing, lockingAll ->
+                combine(
+                    dataFlow,
+                    _bridgeTestStatus,
+                    _bridgeTesting,
+                    _isLockingAll,
+                    _isSyncing,
+                ) { base, testStatus, testing, lockingAll, syncing ->
                     base.copy(
                         bridgeTestStatus = testStatus,
                         bridgeTesting = testing,
                         isLockingAll = lockingAll,
+                        isSyncing = syncing,
                     )
                 }
             }
@@ -377,13 +386,41 @@ class KeystoneViewModel(application: Application) : AndroidViewModel(application
 
     fun syncBridge() {
         val homeId = uiState.value.activeHome?.id ?: return
+        if (_isSyncing.value) return
         viewModelScope.launch {
             _bridgeTesting.value = true
+            _isSyncing.value = true
             val res = repository.syncFromBridge(homeId)
             _bridgeTesting.value = false
+            _isSyncing.value = false
             res.onSuccess { count ->
                 _bridgeTestStatus.value = "Connected • Synced $count lock(s)"
                 _snackbarMessage.tryEmit("Synced $count lock(s) from bridge")
+            }.onFailure { err ->
+                val msg = err.message ?: "Sync failed"
+                _bridgeTestStatus.value = msg
+                _snackbarMessage.tryEmit(msg)
+            }
+        }
+    }
+
+    fun refreshFromBridge() {
+        val homeId = uiState.value.activeHome?.id ?: return
+        if (_isSyncing.value) return
+        val currentPrefs = uiState.value.prefs
+        if (currentPrefs.connectionMode != AppConnectionMode.BRIDGE || currentPrefs.bridgeBaseUrl.isBlank()) {
+            _snackbarMessage.tryEmit(
+                if (currentPrefs.connectionMode == AppConnectionMode.DEMO) "Demo mode — local state is up to date"
+                else "Set up your bridge URL in Settings to sync"
+            )
+            return
+        }
+        viewModelScope.launch {
+            _isSyncing.value = true
+            val res = repository.syncFromBridge(homeId)
+            _isSyncing.value = false
+            res.onSuccess { count ->
+                _bridgeTestStatus.value = "Connected • Synced $count lock(s)"
             }.onFailure { err ->
                 val msg = err.message ?: "Sync failed"
                 _bridgeTestStatus.value = msg

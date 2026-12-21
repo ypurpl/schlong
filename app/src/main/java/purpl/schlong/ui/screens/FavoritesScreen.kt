@@ -41,11 +41,13 @@ import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,10 +64,13 @@ import purpl.schlong.ui.components.SectionHeader
 import purpl.schlong.ui.theme.KeystoneThemeTokens
 import purpl.schlong.ui.viewmodel.KeystoneUiState
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FavoritesScreen(
     uiState: KeystoneUiState,
     columns: Int,
+    isRefreshing: Boolean,
+    onRefresh: () -> Unit,
     onToggleLock: (LockEntity) -> Unit,
     onOpenLockDetail: (String) -> Unit,
     onLockAll: () -> Unit,
@@ -78,13 +83,20 @@ fun FavoritesScreen(
     val favorites = uiState.favoriteLocks.ifEmpty { uiState.locks }
     val allSecure = uiState.locks.isNotEmpty() && uiState.unlockedCount == 0
 
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(columns),
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 124.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("favorites_pull_refresh"),
     ) {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 124.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         // Hero security status pill card (Google Home expressive style)
         item(span = { GridItemSpan(maxLineSpan) }) {
             val gradientColors = if (allSecure) {
@@ -361,7 +373,7 @@ fun FavoritesScreen(
                             text = if (uiState.prefs.bridgeBaseUrl.isBlank()) {
                                 "Point the app to your ghcr.io/ypurpl/schlong-bridge HTTPS endpoint in Settings to sync and control your locks from anywhere."
                             } else {
-                                "Tap Sync in Settings to pull locks from your bridge, or add a lock manually."
+                                "Pull down to sync locks from your bridge, or add a lock manually."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -401,6 +413,7 @@ fun FavoritesScreen(
                 )
             }
         }
+    }
     }
 }
 
