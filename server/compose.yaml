@@ -1,10 +1,6 @@
 services:
   schlong-bridge:
-    # To use the published GHCR image instead of building locally, uncomment:
-    # image: ghcr.io/ypurpl/schlong-bridge:latest
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ghcr.io/ypurpl/schlong-bridge:latest
     container_name: schlong-bridge
     restart: unless-stopped
     # Bound to localhost so you expose it strictly over HTTPS via Tailscale Funnel,
