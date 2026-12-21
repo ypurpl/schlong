@@ -1,6 +1,6 @@
 # Schlong — Setup & Maintenance Guide
 
-**Schlong** is a Google Home-inspired Material 3 Expressive Android smart lock controller paired with a self-hosted `schlong-bridge` container (`ghcr.io/YOUR_GITHUB_USER/schlong-bridge:latest`) for remote Wi-Fi lock control over the internet.
+**Schlong** is a Google Home-inspired Material 3 Expressive Android smart lock controller paired with a self-hosted `schlong-bridge` container (`ghcr.io/ypurpl/schlong-bridge:latest`) from [`ypurpl/schlong`](https://github.com/ypurpl/schlong/) for remote Wi-Fi lock control over the internet.
 
 ---
 
@@ -34,14 +34,14 @@ Schlage Cloud API ──► Your Wi-Fi Lock (Encode, Encode Plus, Encode Lever)
 
 ## Quick Start
 
-1. Create a folder and download `compose.example.yaml` (saved as `compose.yaml`) plus `.env`:
+1. Create a folder and download `compose.yaml` from the repo:
    ```bash
    mkdir -p /opt/schlong-bridge && cd /opt/schlong-bridge
+   curl -fsSL https://raw.githubusercontent.com/ypurpl/schlong/main/docs/compose.example.yaml -o compose.yaml
    ```
-2. Set your image owner in `compose.yaml` (`ghcr.io/YOUR_GITHUB_USER/schlong-bridge:latest`).
-   If the package is private, log in first:
+2. If the GHCR package is private, log in first:
    ```bash
-   echo "$GITHUB_PAT" | docker login ghcr.io -u YOUR_GITHUB_USER --password-stdin
+   echo "$GITHUB_PAT" | docker login ghcr.io -u ypurpl --password-stdin
    # or: podman login ghcr.io
    ```
 3. Create `.env` with restricted permissions:
@@ -78,8 +78,9 @@ The Android app requires `https://` so your bearer token and lock commands stay 
   tailscale funnel --bg 8000
   ```
 - **Cloudflare Tunnel:** Route a hostname (e.g., `locks.yourdomain.com`) to `http://127.0.0.1:8000`.
-- **Bundled Caddy profile (VPS with a domain):** Copy `Caddyfile.example` to `Caddyfile`, add `BRIDGE_DOMAIN=locks.yourdomain.com` to `.env`, and run:
+- **Bundled Caddy profile (VPS with a domain):** Download `Caddyfile.example`, add `BRIDGE_DOMAIN=locks.yourdomain.com` to `.env`, and run:
   ```bash
+  curl -fsSL https://raw.githubusercontent.com/ypurpl/schlong/main/docs/Caddyfile.example -o Caddyfile
   docker compose --profile caddy up -d
   ```
 

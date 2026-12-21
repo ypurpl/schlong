@@ -10,7 +10,7 @@
 
 services:
   schlong-bridge:
-    image: ghcr.io/YOUR_GITHUB_USER/schlong-bridge:latest
+    image: ghcr.io/ypurpl/schlong-bridge:latest
     container_name: schlong-bridge
     restart: unless-stopped
     env_file:

@@ -1,6 +1,7 @@
 FROM python:3.11-slim
 
 LABEL org.opencontainers.image.title="schlong-bridge" \
+      org.opencontainers.image.source="https://github.com/ypurpl/schlong" \
       org.opencontainers.image.description="Self-hosted FastAPI bridge wrapping pyschlage for remote Schlage Wi-Fi smart lock control" \
       org.opencontainers.image.licenses="MIT"
 

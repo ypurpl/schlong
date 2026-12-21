@@ -1,7 +1,7 @@
 services:
   schlong-bridge:
-    # After pushing to GHCR via GitHub Actions, replace YOUR_GITHUB_USER and uncomment:
-    # image: ghcr.io/YOUR_GITHUB_USER/schlong-bridge:latest
+    # To use the published GHCR image instead of building locally, uncomment:
+    # image: ghcr.io/ypurpl/schlong-bridge:latest
     build:
       context: .
       dockerfile: Dockerfile
