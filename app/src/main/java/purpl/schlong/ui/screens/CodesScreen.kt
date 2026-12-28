@@ -73,9 +73,12 @@ import purpl.schlong.data.local.LockEntity
 import purpl.schlong.data.model.LockModelType
 import purpl.schlong.data.model.ScheduleType
 import purpl.schlong.data.model.VirtualKeyRole
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import purpl.schlong.ui.components.ExpressiveSwitch
 import purpl.schlong.ui.theme.DmMonoFamily
 import purpl.schlong.ui.util.Formatters
+import purpl.schlong.ui.util.rememberScreenLockRequester
 import purpl.schlong.ui.viewmodel.KeystoneUiState
 import java.util.concurrent.TimeUnit
 
@@ -88,12 +91,19 @@ fun CodesScreen(
     onOpenAddVirtualKey: () -> Unit,
     onDeleteVirtualKey: (String) -> Unit,
     onCopyPin: (String) -> Unit,
+    onAuthMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var segment by remember { mutableIntStateOf(0) } // 0 = PIN Codes, 1 = Virtual Keys
     var scheduleFilter by remember { mutableStateOf<ScheduleType?>(null) }
     var visiblePins by remember { mutableStateOf(setOf<String>()) }
     val clipboard = LocalClipboardManager.current
+    val screenLock = rememberScreenLockRequester()
+
+    // Always re-hide revealed PINs when leaving the app foreground
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        visiblePins = emptySet()
+    }
 
     val lockMap = remember(uiState.locks) { uiState.locks.associateBy { it.id } }
     val filteredCodes = remember(uiState.codes, scheduleFilter) {
@@ -319,20 +329,45 @@ fun CodesScreen(
                                     )
                                     IconButton(
                                         onClick = {
-                                            visiblePins = if (revealed) visiblePins - code.id else visiblePins + code.id
-                                        }
+                                            if (revealed) {
+                                                visiblePins = visiblePins - code.id
+                                            } else if (!uiState.prefs.requireScreenLock) {
+                                                visiblePins = visiblePins + code.id
+                                            } else {
+                                                screenLock.requireAuth(
+                                                    title = "Reveal access PIN",
+                                                    subtitle = "Verify your screen lock to view the PIN for ${code.name}.",
+                                                    onSuccess = { visiblePins = visiblePins + code.id },
+                                                    onFailure = { onAuthMessage(it) },
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("toggle_pin_visibility_${code.id}"),
                                     ) {
                                         Icon(
                                             imageVector = if (revealed) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                            contentDescription = "Show or hide PIN",
+                                            contentDescription = if (revealed) "Hide PIN" else if (uiState.prefs.requireScreenLock) "Unlock to show PIN" else "Show PIN",
                                             modifier = Modifier.size(20.dp),
                                         )
                                     }
                                     IconButton(
                                         onClick = {
-                                            clipboard.setText(AnnotatedString(code.pin))
-                                            onCopyPin(code.name)
-                                        }
+                                            if (revealed || !uiState.prefs.requireScreenLock) {
+                                                clipboard.setText(AnnotatedString(code.pin))
+                                                onCopyPin(code.name)
+                                            } else {
+                                                screenLock.requireAuth(
+                                                    title = "Copy access PIN",
+                                                    subtitle = "Verify your screen lock to copy the PIN for ${code.name}.",
+                                                    onSuccess = {
+                                                        clipboard.setText(AnnotatedString(code.pin))
+                                                        onCopyPin(code.name)
+                                                    },
+                                                    onFailure = { onAuthMessage(it) },
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("copy_pin_${code.id}"),
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.ContentCopy,

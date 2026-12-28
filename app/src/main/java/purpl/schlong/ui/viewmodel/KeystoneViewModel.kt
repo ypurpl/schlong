@@ -73,6 +73,7 @@ class KeystoneViewModel(application: Application) : AndroidViewModel(application
     init {
         viewModelScope.launch {
             repository.initialize()
+            runCatching { repository.catchUpBridgeEvents(getApplication()) }
         }
     }
 
@@ -354,6 +355,30 @@ class KeystoneViewModel(application: Application) : AndroidViewModel(application
         alarm: Boolean? = null,
     ) {
         viewModelScope.launch { repository.updateNotificationPrefs(lockUnlock, codeUsed, lowBattery, alarm) }
+    }
+
+    fun setLiveMonitoringEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setLiveMonitoringEnabled(enabled)
+            _snackbarMessage.tryEmit(
+                if (enabled) "Instant live monitoring enabled"
+                else "Live monitoring paused (periodic checks remain active)"
+            )
+        }
+    }
+
+    fun setNotificationPrompted(prompted: Boolean) {
+        viewModelScope.launch { repository.setNotificationPrompted(prompted) }
+    }
+
+    fun setRequireScreenLock(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setRequireScreenLock(enabled)
+            _snackbarMessage.tryEmit(
+                if (enabled) "Screen lock required to reveal PINs & bearer token"
+                else "Screen lock requirement turned off"
+            )
+        }
     }
 
     fun saveConnection(mode: AppConnectionMode, baseUrl: String, token: String) {

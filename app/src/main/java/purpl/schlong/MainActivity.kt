@@ -1,10 +1,15 @@
 package purpl.schlong
 
+import android.Manifest
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -31,12 +36,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import purpl.schlong.data.local.LockEntity
 import purpl.schlong.data.model.AlarmMode
+import purpl.schlong.data.model.AppConnectionMode
 import purpl.schlong.data.model.ThemeMode
+import purpl.schlong.notifications.LockNotificationHelper
+import purpl.schlong.service.LockMonitorService
+import purpl.schlong.service.LockSyncWorker
 import purpl.schlong.ui.components.ExpressiveFlexibleNavigationBar
 import purpl.schlong.ui.components.ExpressiveNavRail
 import purpl.schlong.ui.components.GoogleHomeTopBar
@@ -53,14 +65,28 @@ import purpl.schlong.ui.screens.SettingsScreen
 import purpl.schlong.ui.theme.KeystoneTheme
 import purpl.schlong.ui.viewmodel.KeystoneViewModel
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
+    private val pendingOpenLockId = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        LockNotificationHelper.ensureChannels(this)
+        pendingOpenLockId.value = intent?.getStringExtra(LockNotificationHelper.EXTRA_OPEN_LOCK_ID)
+
         setContent {
             val viewModel: KeystoneViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val selectedLockId by viewModel.selectedLockId.collectAsStateWithLifecycle()
+            val openLockId by pendingOpenLockId
+
+            LaunchedEffect(openLockId) {
+                val id = openLockId
+                if (!id.isNullOrBlank()) {
+                    viewModel.openLockDetail(id)
+                    pendingOpenLockId.value = null
+                }
+            }
 
             val useDark = when (uiState.prefs.themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -79,6 +105,14 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(LockNotificationHelper.EXTRA_OPEN_LOCK_ID)?.let {
+            pendingOpenLockId.value = it
+        }
+    }
 }
 
 @Composable
@@ -86,6 +120,7 @@ private fun KeystoneApp(
     viewModel: KeystoneViewModel,
     selectedLockId: String?,
 ) {
+    val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -94,6 +129,72 @@ private fun KeystoneApp(
     var addCodeForLock by remember { mutableStateOf<LockEntity?>(null) }
     var showAddCodeSheet by remember { mutableStateOf(false) }
     var showAddVirtualKeySheet by remember { mutableStateOf(false) }
+    var hasNotificationPermission by remember {
+        mutableStateOf(LockNotificationHelper.hasNotificationPermission(context))
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasNotificationPermission = granted || LockNotificationHelper.hasNotificationPermission(context)
+        if (granted) {
+            viewModel.notify("Notifications enabled for lock alerts")
+        } else {
+            viewModel.notify("Notifications blocked — enable them in Settings anytime")
+        }
+    }
+
+    val requestNotifications: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (LockNotificationHelper.hasNotificationPermission(context)) {
+                hasNotificationPermission = true
+            } else {
+                viewModel.setNotificationPrompted(true)
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        } else {
+            LockNotificationHelper.openAppNotificationSettings(context)
+        }
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        hasNotificationPermission = LockNotificationHelper.hasNotificationPermission(context)
+    }
+
+    // Prompt once on Android 13+ so users immediately grant notification permission
+    LaunchedEffect(uiState.isLoading, uiState.prefs.notificationPrompted) {
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !uiState.isLoading &&
+            !hasNotificationPermission &&
+            !uiState.prefs.notificationPrompted
+        ) {
+            viewModel.setNotificationPrompted(true)
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    // Keep background live stream and periodic fallback synchronized with bridge config
+    LaunchedEffect(
+        uiState.prefs.connectionMode,
+        uiState.prefs.bridgeBaseUrl,
+        uiState.prefs.bridgeToken,
+        uiState.prefs.liveMonitoringEnabled,
+        hasNotificationPermission,
+    ) {
+        val bridgeReady = uiState.prefs.connectionMode == AppConnectionMode.BRIDGE &&
+            uiState.prefs.bridgeBaseUrl.isNotBlank() &&
+            uiState.prefs.bridgeToken.isNotBlank()
+        if (bridgeReady) {
+            LockSyncWorker.schedule(context)
+        } else {
+            LockSyncWorker.cancel(context)
+        }
+        LockMonitorService.syncServiceState(
+            context = context,
+            shouldRun = bridgeReady && uiState.prefs.liveMonitoringEnabled && hasNotificationPermission,
+        )
+    }
 
     LaunchedEffect(Unit) {
         viewModel.snackbarMessage.collect { msg ->
@@ -199,6 +300,7 @@ private fun KeystoneApp(
                                     onOpenAddVirtualKey = { showAddVirtualKeySheet = true },
                                     onDeleteVirtualKey = viewModel::deleteVirtualKey,
                                     onCopyPin = { label -> viewModel.notify("Copied PIN for $label") },
+                                    onAuthMessage = viewModel::notify,
                                 )
 
                                 KeystoneTab.ACTIVITY -> ActivityScreen(
@@ -216,6 +318,27 @@ private fun KeystoneApp(
                                     onDeleteHome = viewModel::deleteHome,
                                     onSelectHome = viewModel::selectHome,
                                     onUpdateNotifications = viewModel::updateNotificationPrefs,
+                                    onSetLiveMonitoring = { enabled ->
+                                        viewModel.setLiveMonitoringEnabled(enabled)
+                                        if (enabled && !hasNotificationPermission) {
+                                            requestNotifications()
+                                        }
+                                    },
+                                    onRequestNotificationPermission = requestNotifications,
+                                    hasNotificationPermission = hasNotificationPermission,
+                                    onSendTestNotification = {
+                                        if (!hasNotificationPermission) {
+                                            requestNotifications()
+                                        } else {
+                                            val sent = LockNotificationHelper.postTestNotification(context)
+                                            viewModel.notify(
+                                                if (sent) "Test notification sent"
+                                                else "Could not send notification — check app settings"
+                                            )
+                                        }
+                                    },
+                                    onSetRequireScreenLock = viewModel::setRequireScreenLock,
+                                    onAuthMessage = viewModel::notify,
                                     onSetThemeMode = viewModel::setThemeMode,
                                     onSetDynamicColor = viewModel::setDynamicColor,
                                     onSetHaptics = viewModel::setHaptics,

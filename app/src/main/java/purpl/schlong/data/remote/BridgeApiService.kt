@@ -61,6 +61,26 @@ data class ActionResponseDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class RemoteBridgeEventDto(
+    val id: Long,
+    val event_type: String,
+    val lock_id: String,
+    val lock_name: String,
+    val message: String,
+    val actor: String? = null,
+    val is_locked: Boolean = false,
+    val is_jammed: Boolean = false,
+    val battery_level: Int = 100,
+    val timestamp: Long = System.currentTimeMillis(),
+)
+
+@JsonClass(generateAdapter = true)
+data class RemoteEventsResponseDto(
+    val latest_event_id: Long = 0L,
+    val events: List<RemoteBridgeEventDto> = emptyList(),
+)
+
+@JsonClass(generateAdapter = true)
 data class CreateCodeRequestDto(
     val name: String,
     val code: String,
@@ -93,6 +113,12 @@ interface BridgeApiService {
         @Path("lockId") lockId: String,
         @retrofit2.http.Query("limit") limit: Int = 25,
     ): Response<List<RemoteLogDto>>
+
+    @GET("events")
+    suspend fun listEvents(
+        @retrofit2.http.Query("since_id") sinceId: Long = 0L,
+        @retrofit2.http.Query("limit") limit: Int = 50,
+    ): Response<RemoteEventsResponseDto>
 
     @POST("lock/{lockId}")
     suspend fun lock(@Path("lockId") lockId: String): Response<ActionResponseDto>

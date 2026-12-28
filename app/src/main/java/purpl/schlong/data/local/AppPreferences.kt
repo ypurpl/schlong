@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import purpl.schlong.data.model.AppConnectionMode
@@ -27,6 +28,10 @@ data class UserPrefs(
     val dynamicColor: Boolean = false,
     val hapticFeedback: Boolean = true,
     val debugDemoEnabled: Boolean = false,
+    val liveMonitoringEnabled: Boolean = true,
+    val lastSeenEventId: Long = 0L,
+    val notificationPrompted: Boolean = false,
+    val requireScreenLock: Boolean = true,
 )
 
 class AppPreferences(private val context: Context) {
@@ -43,6 +48,10 @@ class AppPreferences(private val context: Context) {
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
         val DEBUG_DEMO_ENABLED = booleanPreferencesKey("debug_demo_enabled")
+        val LIVE_MONITORING_ENABLED = booleanPreferencesKey("live_monitoring_enabled")
+        val LAST_SEEN_EVENT_ID = longPreferencesKey("last_seen_event_id")
+        val NOTIFICATION_PROMPTED = booleanPreferencesKey("notification_prompted")
+        val REQUIRE_SCREEN_LOCK = booleanPreferencesKey("require_screen_lock")
     }
 
     val prefs: Flow<UserPrefs> = context.dataStore.data.map { p ->
@@ -59,6 +68,10 @@ class AppPreferences(private val context: Context) {
             dynamicColor = p[Keys.DYNAMIC_COLOR] ?: false,
             hapticFeedback = p[Keys.HAPTIC_FEEDBACK] ?: true,
             debugDemoEnabled = p[Keys.DEBUG_DEMO_ENABLED] ?: false,
+            liveMonitoringEnabled = p[Keys.LIVE_MONITORING_ENABLED] ?: true,
+            lastSeenEventId = p[Keys.LAST_SEEN_EVENT_ID] ?: 0L,
+            notificationPrompted = p[Keys.NOTIFICATION_PROMPTED] ?: false,
+            requireScreenLock = p[Keys.REQUIRE_SCREEN_LOCK] ?: true,
         )
     }
 
@@ -102,5 +115,24 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setDebugDemoEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.DEBUG_DEMO_ENABLED] = enabled }
+    }
+
+    suspend fun setLiveMonitoringEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.LIVE_MONITORING_ENABLED] = enabled }
+    }
+
+    suspend fun setLastSeenEventId(eventId: Long) {
+        context.dataStore.edit { p ->
+            val current = p[Keys.LAST_SEEN_EVENT_ID] ?: 0L
+            if (eventId > current) p[Keys.LAST_SEEN_EVENT_ID] = eventId
+        }
+    }
+
+    suspend fun setNotificationPrompted(prompted: Boolean) {
+        context.dataStore.edit { it[Keys.NOTIFICATION_PROMPTED] = prompted }
+    }
+
+    suspend fun setRequireScreenLock(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.REQUIRE_SCREEN_LOCK] = enabled }
     }
 }

@@ -17,11 +17,14 @@ import purpl.schlong.data.model.LockState
 import purpl.schlong.data.model.ScheduleType
 import purpl.schlong.data.model.ThemeMode
 import purpl.schlong.data.model.VirtualKeyRole
+import android.content.Context
 import purpl.schlong.data.remote.BridgeApiService
 import purpl.schlong.data.remote.BridgeClientFactory
 import purpl.schlong.data.remote.CreateCodeRequestDto
+import purpl.schlong.data.remote.RemoteBridgeEventDto
 import purpl.schlong.data.remote.RemoteLockDto
 import purpl.schlong.data.remote.UpdateSettingsRequestDto
+import purpl.schlong.notifications.LockNotificationHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -106,6 +109,96 @@ class SmartLockRepository(
         lowBattery: Boolean? = null,
         alarm: Boolean? = null,
     ) = prefs.setNotificationPrefs(lockUnlock, codeUsed, lowBattery, alarm)
+
+    suspend fun setLiveMonitoringEnabled(enabled: Boolean) = prefs.setLiveMonitoringEnabled(enabled)
+
+    suspend fun setNotificationPrompted(prompted: Boolean) = prefs.setNotificationPrompted(prompted)
+
+    suspend fun setRequireScreenLock(enabled: Boolean) = prefs.setRequireScreenLock(enabled)
+
+    suspend fun getLastSeenEventId(): Long = prefs.prefs.first().lastSeenEventId
+
+    /**
+     * Applies a real-time bridge event to Room and returns the current [UserPrefs]
+     * when the event is new and should be evaluated for a local notification.
+     */
+    suspend fun processBridgeEvent(event: RemoteBridgeEventDto): UserPrefs? = withContext(Dispatchers.IO) {
+        val currentPrefs = prefs.prefs.first()
+        if (event.id <= currentPrefs.lastSeenEventId) return@withContext null
+        prefs.setLastSeenEventId(event.id)
+
+        val homeId = currentPrefs.selectedHomeId.ifBlank { "home_default" }
+        val existingLock = db.lockDao().getLockById(event.lock_id)
+        val isInFlight = commandMutex.withLock { inFlightLocks.contains(event.lock_id) }
+
+        if (existingLock != null && !isInFlight) {
+            val newState = when {
+                event.is_jammed -> LockState.JAMMED
+                event.is_locked -> LockState.LOCKED
+                else -> LockState.UNLOCKED
+            }
+            db.lockDao().updateLock(
+                existingLock.copy(
+                    lockState = newState.name,
+                    batteryPercent = event.battery_level.coerceIn(0, 100),
+                    lastChangedAt = event.timestamp,
+                    lastChangedBy = event.actor?.takeIf { it.isNotBlank() } ?: "Bridge live",
+                )
+            )
+        } else if (existingLock == null) {
+            runCatching { syncFromBridge(homeId) }
+        }
+
+        val eventType = when (event.event_type.lowercase()) {
+            "locked" -> EventType.LOCKED
+            "unlocked" -> EventType.UNLOCKED
+            "code_used" -> EventType.CODE_USED
+            "low_battery" -> EventType.LOW_BATTERY
+            "alarm", "jammed", "lockout" -> EventType.ALARM
+            else -> EventType.SETTINGS_CHANGED
+        }
+
+        db.activityEventDao().insertEvent(
+            ActivityEventEntity(
+                id = "${event.lock_id}_evt_${event.id}",
+                homeId = existingLock?.homeId ?: homeId,
+                lockId = event.lock_id,
+                lockName = event.lock_name,
+                eventType = eventType.name,
+                message = event.message,
+                actor = event.actor?.takeIf { it.isNotBlank() } ?: "Lock",
+                timestamp = event.timestamp,
+            )
+        )
+        currentPrefs
+    }
+
+    suspend fun catchUpBridgeEvents(context: Context): Int = withContext(Dispatchers.IO) {
+        val currentPrefs = prefs.prefs.first()
+        if (currentPrefs.connectionMode != AppConnectionMode.BRIDGE || currentPrefs.bridgeBaseUrl.isBlank()) {
+            return@withContext 0
+        }
+        val api = BridgeClientFactory.create(currentPrefs.bridgeBaseUrl, currentPrefs.bridgeToken)
+            .getOrElse { return@withContext 0 }
+        val response = api.listEvents(sinceId = currentPrefs.lastSeenEventId, limit = 50)
+        if (!response.isSuccessful) return@withContext 0
+        val body = response.body() ?: return@withContext 0
+
+        var processed = 0
+        if (currentPrefs.lastSeenEventId == 0L && body.latest_event_id > 0L && body.events.isNotEmpty()) {
+            // On very first catch-up, seed cursor to latest so old backlog doesn't flood notifications.
+            prefs.setLastSeenEventId(body.latest_event_id)
+            return@withContext 0
+        }
+        for (event in body.events.sortedBy { it.id }) {
+            val prefsForNotify = processBridgeEvent(event)
+            if (prefsForNotify != null) {
+                processed++
+                LockNotificationHelper.postBridgeEventNotification(context, event, prefsForNotify)
+            }
+        }
+        processed
+    }
 
     suspend fun saveConnectionConfig(mode: AppConnectionMode, baseUrl: String, token: String) {
         prefs.setConnectionConfig(mode, baseUrl, token)

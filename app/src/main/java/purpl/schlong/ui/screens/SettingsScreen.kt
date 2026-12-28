@@ -75,10 +75,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import purpl.schlong.data.local.HomeEntity
 import purpl.schlong.data.model.AppConnectionMode
 import purpl.schlong.data.model.LockModelType
 import purpl.schlong.data.model.ThemeMode
+import purpl.schlong.notifications.LockNotificationHelper
 import purpl.schlong.ui.components.ExpressiveSegmentedPicker
 import purpl.schlong.ui.components.IconActionCardItem
 import purpl.schlong.ui.components.IconSquircleBadge
@@ -87,6 +93,9 @@ import purpl.schlong.ui.components.RoundedCardGroup
 import purpl.schlong.ui.components.segmentedCardShape
 import purpl.schlong.ui.theme.DmMonoFamily
 import purpl.schlong.ui.theme.KeystoneThemeTokens
+import purpl.schlong.ui.util.StrongAuthAvailability
+import purpl.schlong.ui.util.checkStrongScreenLockAvailability
+import purpl.schlong.ui.util.rememberScreenLockRequester
 import purpl.schlong.ui.viewmodel.KeystoneUiState
 
 @Composable
@@ -100,6 +109,12 @@ fun SettingsScreen(
     onDeleteHome: (HomeEntity) -> Unit,
     onSelectHome: (String) -> Unit,
     onUpdateNotifications: (Boolean?, Boolean?, Boolean?, Boolean?) -> Unit,
+    onSetLiveMonitoring: (Boolean) -> Unit,
+    onRequestNotificationPermission: () -> Unit,
+    hasNotificationPermission: Boolean,
+    onSendTestNotification: () -> Unit,
+    onSetRequireScreenLock: (Boolean) -> Unit,
+    onAuthMessage: (String) -> Unit,
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetDynamicColor: (Boolean) -> Unit,
     onSetHaptics: (Boolean) -> Unit,
@@ -108,9 +123,23 @@ fun SettingsScreen(
     onResetLocalData: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val screenLock = rememberScreenLockRequester()
+
+    var strongAuthStatus by remember { mutableStateOf(checkStrongScreenLockAvailability(context)) }
     var bridgeUrl by remember(uiState.prefs.bridgeBaseUrl) { mutableStateOf(uiState.prefs.bridgeBaseUrl) }
     var bridgeToken by remember(uiState.prefs.bridgeToken) { mutableStateOf(uiState.prefs.bridgeToken) }
     var showToken by remember { mutableStateOf(false) }
+
+    // Re-check strong authentication capability when returning from Android Settings
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        strongAuthStatus = checkStrongScreenLockAvailability(context)
+    }
+
+    // Always re-mask the bearer token when leaving the app foreground
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        showToken = false
+    }
 
     var showAddHomeDialog by remember { mutableStateOf(false) }
     var showCompatibilitySheet by remember { mutableStateOf(false) }
@@ -199,10 +228,26 @@ fun SettingsScreen(
                             singleLine = true,
                             visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
                             trailingIcon = {
-                                IconButton(onClick = { showToken = !showToken }) {
+                                IconButton(
+                                    onClick = {
+                                        if (showToken) {
+                                            showToken = false
+                                        } else if (!uiState.prefs.requireScreenLock) {
+                                            showToken = true
+                                        } else {
+                                            screenLock.requireAuth(
+                                                title = "Reveal bearer token",
+                                                subtitle = "Verify your screen lock to view the bridge bearer token.",
+                                                onSuccess = { showToken = true },
+                                                onFailure = { onAuthMessage(it) },
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("toggle_token_visibility_button"),
+                                ) {
                                     Icon(
                                         if (showToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                        contentDescription = "Toggle token visibility",
+                                        contentDescription = if (showToken) "Hide bearer token" else if (uiState.prefs.requireScreenLock) "Unlock to show bearer token" else "Show bearer token",
                                     )
                                 }
                             },
@@ -431,17 +476,139 @@ fun SettingsScreen(
             }
         }
 
+        // Security (default-on strong screen lock check for PINs & bearer token)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingsGroupLabel("Security")
+                val status = strongAuthStatus
+                IconToggleCardItem(
+                    icon = Icons.Rounded.Lock,
+                    title = "Require screen lock for secrets",
+                    subtitle = when (status) {
+                        StrongAuthAvailability.Available ->
+                            "Ask for strong biometric or device unlock to reveal PINs and the bearer token."
+                        is StrongAuthAvailability.Unavailable -> status.reason
+                    },
+                    checked = uiState.prefs.requireScreenLock,
+                    shape = RoundedCornerShape(24.dp),
+                    iconContainerColor = if (status is StrongAuthAvailability.Available) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer
+                    },
+                    iconTint = if (status is StrongAuthAvailability.Available) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    },
+                    onCheckedChange = { enable ->
+                        val liveStatus = checkStrongScreenLockAvailability(context)
+                        strongAuthStatus = liveStatus
+                        if (enable) {
+                            if (liveStatus is StrongAuthAvailability.Unavailable) {
+                                onAuthMessage("Cannot enable: ${liveStatus.reason}")
+                            } else {
+                                onSetRequireScreenLock(true)
+                            }
+                        } else {
+                            if (liveStatus is StrongAuthAvailability.Available) {
+                                screenLock.requireAuth(
+                                    title = "Disable secret lock",
+                                    subtitle = "Verify your screen lock before turning off secret protection.",
+                                    onSuccess = { onSetRequireScreenLock(false) },
+                                    onFailure = { onAuthMessage(it) },
+                                )
+                            } else {
+                                onSetRequireScreenLock(false)
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("require_screen_lock_toggle"),
+                )
+            }
+        }
+
         // Notifications (Essentials rounded card stack)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SettingsGroupLabel("Notifications")
+                if (!hasNotificationPermission) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                IconSquircleBadge(
+                                    icon = Icons.Rounded.NotificationsOff,
+                                    containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.16f),
+                                    iconTint = MaterialTheme.colorScheme.error,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Notifications disabled",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                    Text(
+                                        text = "Allow notifications so Schlong can alert you the moment a lock changes state.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
+                                    )
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Button(
+                                    onClick = onRequestNotificationPermission,
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("grant_notifications_button"),
+                                ) {
+                                    Text("Allow")
+                                }
+                                OutlinedButton(
+                                    onClick = { LockNotificationHelper.openAppNotificationSettings(context) },
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp),
+                                ) {
+                                    Text("App settings")
+                                }
+                            }
+                        }
+                    }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                    IconToggleCardItem(
+                        icon = Icons.Rounded.NotificationsActive,
+                        title = "Instant live monitoring",
+                        subtitle = "Keep a quiet stream open to your bridge for immediate state-change alerts.",
+                        checked = uiState.prefs.liveMonitoringEnabled,
+                        shape = segmentedCardShape(0, 6),
+                        onCheckedChange = onSetLiveMonitoring,
+                        iconContainerColor = lockColors.successContainer,
+                        iconTint = lockColors.successAccent,
+                        modifier = Modifier.testTag("live_monitoring_toggle"),
+                    )
                     IconToggleCardItem(
                         icon = Icons.Rounded.Lock,
                         title = "Lock & unlock alerts",
                         subtitle = "Notify when doors change state.",
                         checked = uiState.prefs.notifyLockUnlock,
-                        shape = segmentedCardShape(0, 4),
+                        shape = segmentedCardShape(1, 6),
                         onCheckedChange = { onUpdateNotifications(it, null, null, null) },
                     )
                     IconToggleCardItem(
@@ -449,7 +616,7 @@ fun SettingsScreen(
                         title = "Access code usage",
                         subtitle = "Alert when a guest PIN is entered.",
                         checked = uiState.prefs.notifyCodeUsed,
-                        shape = segmentedCardShape(1, 4),
+                        shape = segmentedCardShape(2, 6),
                         onCheckedChange = { onUpdateNotifications(null, it, null, null) },
                         iconContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
                         iconTint = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -459,7 +626,7 @@ fun SettingsScreen(
                         title = "Low battery warnings",
                         subtitle = "Advance alert below 20%.",
                         checked = uiState.prefs.notifyLowBattery,
-                        shape = segmentedCardShape(2, 4),
+                        shape = segmentedCardShape(3, 6),
                         onCheckedChange = { onUpdateNotifications(null, null, it, null) },
                         iconContainerColor = lockColors.warningContainer,
                         iconTint = lockColors.warningAccent,
@@ -469,10 +636,19 @@ fun SettingsScreen(
                         title = "Alarm & lockout events",
                         subtitle = "High-priority tamper or wrong-PIN alerts.",
                         checked = uiState.prefs.notifyAlarm,
-                        shape = segmentedCardShape(3, 4),
+                        shape = segmentedCardShape(4, 6),
                         onCheckedChange = { onUpdateNotifications(null, null, null, it) },
                         iconContainerColor = MaterialTheme.colorScheme.errorContainer,
                         iconTint = MaterialTheme.colorScheme.error,
+                    )
+                    IconActionCardItem(
+                        icon = Icons.Rounded.CheckCircle,
+                        title = "Send test notification",
+                        subtitle = if (hasNotificationPermission) "Verify alerts appear on this device."
+                        else "Grant notification permission first.",
+                        shape = segmentedCardShape(5, 6),
+                        onClick = onSendTestNotification,
+                        modifier = Modifier.testTag("test_notification_button"),
                     )
                 }
             }
