@@ -21,7 +21,7 @@ from collections import deque
 from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from pyschlage import Auth, Schlage
@@ -645,7 +645,6 @@ async def list_events(
 
 @app.get("/events/stream", dependencies=[Depends(require_bearer_token)])
 async def stream_events(
-    request: Request,
     since_id: int = Query(default=0, ge=0),
     last_event_id: Optional[str] = Header(default=None, alias="Last-Event-ID"),
 ) -> StreamingResponse:
@@ -655,26 +654,23 @@ async def stream_events(
 
     queue = state.subscribe()
 
-    async def _gen() -> AsyncIterator[str]:
+    async def _gen() -> AsyncIterator[bytes]:
         started = time.monotonic()
         logger.info("SSE client connected (since_id=%d)", effective_since)
         try:
-            yield ": connected\n\n"
+            yield b"retry: 3000\n: connected\n\n"
             if effective_since > 0:
                 for missed in state.get_events_since(since_id=effective_since, limit=50):
-                    yield f"id: {missed['id']}\nevent: lock_event\ndata: {json.dumps(missed)}\n\n"
+                    yield f"id: {missed['id']}\nevent: lock_event\ndata: {json.dumps(missed)}\n\n".encode("utf-8")
 
             while True:
-                if await request.is_disconnected():
-                    logger.info("SSE client disconnected after %.1fs", time.monotonic() - started)
-                    break
                 try:
                     event = await asyncio.wait_for(queue.get(), timeout=EVENT_HEARTBEAT_SECONDS)
                     if event["id"] > effective_since:
                         effective_since = event["id"]
-                        yield f"id: {effective_since}\nevent: lock_event\ndata: {json.dumps(event)}\n\n"
+                        yield f"id: {effective_since}\nevent: lock_event\ndata: {json.dumps(event)}\n\n".encode("utf-8")
                 except asyncio.TimeoutError:
-                    yield ": keepalive\n\n"
+                    yield b": keepalive\n\n"
         except asyncio.CancelledError:
             logger.info("SSE client stream cancelled after %.1fs", time.monotonic() - started)
             raise

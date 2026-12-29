@@ -4,6 +4,7 @@ import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -12,8 +13,6 @@ import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
-import java.io.BufferedReader
-import java.io.InputStreamReader
 import java.net.URI
 import java.util.concurrent.TimeUnit
 
@@ -141,7 +140,6 @@ class BridgeEventStreamClient {
             .header("Accept", "text/event-stream")
             .header("Accept-Encoding", "identity") // Prevent gzip framing EOFs & proxy compression buffering
             .header("Cache-Control", "no-cache")
-            .header("Connection", "close") // Safe on pinned HTTP/1.1; prevents pooling broken sockets
             .header("Authorization", "Bearer $bearerToken")
             .apply {
                 if (sinceId > 0L) header("Last-Event-ID", sinceId.toString())
@@ -150,6 +148,11 @@ class BridgeEventStreamClient {
 
         BridgeDebugLog.info("SSE", "Connecting to $displayHost/events/stream?since_id=$sinceId")
         val call = streamClient.newCall(request)
+        val cancelHandle = ctx[Job]?.invokeOnCompletion { cause ->
+            if (cause is CancellationException) {
+                call.cancel()
+            }
+        }
         var connectedAtMs = 0L
         var linesRead = 0
         var phase = "headers"
@@ -184,44 +187,57 @@ class BridgeEventStreamClient {
                     return SseOutcome.QuickDrop
                 }
 
+                val hdrSummary = listOfNotNull(
+                    response.header("Content-Type")?.let { "ct=$it" },
+                    response.header("Content-Encoding")?.let { "ce=$it" },
+                    response.header("Transfer-Encoding")?.let { "te=$it" },
+                    response.header("Server")?.let { "srv=$it" },
+                    response.header("Via")?.let { "via=$it" },
+                ).joinToString(", ")
+
                 connectedAtMs = System.currentTimeMillis()
                 phase = "body"
-                BridgeDebugLog.info("SSE", "Connected (HTTP ${response.code}, ${response.protocol})")
+                BridgeDebugLog.info(
+                    "SSE",
+                    "Connected (HTTP ${response.code}, ${response.protocol}${if (hdrSummary.isNotEmpty()) "; $hdrSummary" else ""})"
+                )
                 onStatus(true, "Connected for instant lock alerts")
 
                 var loggedKeepalive = false
-                BufferedReader(InputStreamReader(body.byteStream(), Charsets.UTF_8)).use { reader ->
-                    val dataBuffer = StringBuilder()
-                    while (ctx.isActive) {
-                        val line = reader.readLine() ?: break
-                        linesRead++
-                        when {
-                            line.startsWith(":") -> {
-                                if (!loggedKeepalive) {
-                                    loggedKeepalive = true
-                                    val note = line.removePrefix(":").trim().ifEmpty { "keepalive" }
-                                    BridgeDebugLog.info("SSE", "Received comment: $note")
-                                }
+                val source = body.source()
+                val dataBuffer = StringBuilder()
+                while (ctx.isActive) {
+                    val line = source.readUtf8Line() ?: break
+                    linesRead++
+                    when {
+                        line.startsWith(":") -> {
+                            if (!loggedKeepalive) {
+                                loggedKeepalive = true
+                                val note = line.removePrefix(":").trim().ifEmpty { "keepalive" }
+                                BridgeDebugLog.info("SSE", "Received comment: $note")
                             }
-                            line.startsWith("data:") -> {
-                                val chunk = line.removePrefix("data:").trimStart()
-                                if (dataBuffer.isNotEmpty()) dataBuffer.append('\n')
-                                dataBuffer.append(chunk)
-                            }
-                            line.isEmpty() -> {
-                                if (dataBuffer.isNotEmpty()) {
-                                    val payload = dataBuffer.toString()
-                                    dataBuffer.setLength(0)
-                                    val parsed = runCatching { eventAdapter.fromJson(payload) }.getOrNull()
-                                    if (parsed != null) {
-                                        BridgeDebugLog.info(
-                                            "SSE",
-                                            "Event #${parsed.id}: ${parsed.event_type} (${parsed.lock_name})"
-                                        )
-                                        onEvent(parsed)
-                                    } else {
-                                        BridgeDebugLog.warn("SSE", "Ignored unparseable event payload")
-                                    }
+                        }
+                        line.startsWith("retry:") -> {
+                            // Server retry hint (we control backoff locally)
+                        }
+                        line.startsWith("data:") -> {
+                            val chunk = line.removePrefix("data:").trimStart()
+                            if (dataBuffer.isNotEmpty()) dataBuffer.append('\n')
+                            dataBuffer.append(chunk)
+                        }
+                        line.isEmpty() -> {
+                            if (dataBuffer.isNotEmpty()) {
+                                val payload = dataBuffer.toString()
+                                dataBuffer.setLength(0)
+                                val parsed = runCatching { eventAdapter.fromJson(payload) }.getOrNull()
+                                if (parsed != null) {
+                                    BridgeDebugLog.info(
+                                        "SSE",
+                                        "Event #${parsed.id}: ${parsed.event_type} (${parsed.lock_name})"
+                                    )
+                                    onEvent(parsed)
+                                } else {
+                                    BridgeDebugLog.warn("SSE", "Ignored unparseable event payload")
                                 }
                             }
                         }
@@ -241,6 +257,10 @@ class BridgeEventStreamClient {
             call.cancel()
             throw ce
         } catch (e: Exception) {
+            if (!ctx.isActive) {
+                call.cancel()
+                return SseOutcome.StableDisconnect
+            }
             val uptimeText = if (connectedAtMs > 0L) {
                 " after ${(System.currentTimeMillis() - connectedAtMs) / 1000}s ($linesRead lines)"
             } else {
@@ -254,6 +274,9 @@ class BridgeEventStreamClient {
             } else {
                 SseOutcome.QuickDrop
             }
+        } finally {
+            cancelHandle?.dispose()
+            call.cancel()
         }
     }
 
