@@ -9,6 +9,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -29,8 +30,9 @@ class BridgeEventStreamClient {
     private val eventAdapter = moshi.adapter(RemoteBridgeEventDto::class.java)
 
     private val client = OkHttpClient.Builder()
+        .protocols(listOf(Protocol.HTTP_1_1)) // Avoid HTTP/2 RST_STREAM resets on long-lived SSE connections
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.MILLISECONDS) // Keep open indefinitely for SSE
+        .readTimeout(45, TimeUnit.SECONDS) // Server sends keepalive every 15s; 45s catches dead NAT sockets
         .writeTimeout(10, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
@@ -74,6 +76,7 @@ class BridgeEventStreamClient {
 
             BridgeDebugLog.info("SSE", "Connecting to $displayHost/events/stream?since_id=$sinceId")
             val call = client.newCall(request)
+            var connectedAtMs = 0L
             try {
                 call.execute().use { response ->
                     if (!response.isSuccessful) {
@@ -91,8 +94,6 @@ class BridgeEventStreamClient {
                             BridgeDebugLog.warn("SSE", "HTTP $code$httpMsg — retrying in ${backoffMs / 1000}s")
                             onStatus(false, "Stream HTTP $code — retrying…")
                         }
-                        delay(backoffMs)
-                        backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
                         return@use
                     }
 
@@ -100,7 +101,7 @@ class BridgeEventStreamClient {
                         BridgeDebugLog.warn("SSE", "HTTP ${response.code} returned empty body")
                         return@use
                     }
-                    backoffMs = 2_000L
+                    connectedAtMs = System.currentTimeMillis()
                     BridgeDebugLog.info("SSE", "Connected (HTTP ${response.code}, ${response.protocol})")
                     onStatus(true, "Connected for instant lock alerts")
 
@@ -148,7 +149,9 @@ class BridgeEventStreamClient {
                     }
 
                     if (reachedEof && ctx.isActive) {
-                        BridgeDebugLog.warn("SSE", "Stream closed cleanly (EOF) — retrying in ${backoffMs / 1000}s")
+                        val uptimeMs = System.currentTimeMillis() - connectedAtMs
+                        if (uptimeMs >= STABLE_CONNECTION_MS) backoffMs = 2_000L
+                        BridgeDebugLog.warn("SSE", "Stream closed cleanly (EOF after ${uptimeMs / 1000}s) — retrying in ${backoffMs / 1000}s")
                         onStatus(false, "Reconnecting to bridge…")
                     }
                 }
@@ -156,6 +159,9 @@ class BridgeEventStreamClient {
                 call.cancel()
                 throw ce
             } catch (e: Exception) {
+                if (connectedAtMs > 0L && System.currentTimeMillis() - connectedAtMs >= STABLE_CONNECTION_MS) {
+                    backoffMs = 2_000L
+                }
                 val detail = buildString {
                     append(e.javaClass.simpleName)
                     val msg = e.message?.takeIf { it.isNotBlank() }
@@ -176,5 +182,9 @@ class BridgeEventStreamClient {
                 backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
             }
         }
+    }
+
+    private companion object {
+        const val STABLE_CONNECTION_MS = 15_000L
     }
 }
