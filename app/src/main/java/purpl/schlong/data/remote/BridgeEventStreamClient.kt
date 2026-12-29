@@ -44,7 +44,7 @@ class BridgeEventStreamClient {
 
     private val pollClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS) // Must exceed /events/wait max server timeout (25s)
         .writeTimeout(10, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
@@ -290,12 +290,18 @@ class BridgeEventStreamClient {
     ) {
         val ctx = currentCoroutineContext()
         val startedAtMs = System.currentTimeMillis()
-        var announcedConnected = false
+        var announcedMode = ""
+        var supportsLongPoll = true
 
         while (ctx.isActive && System.currentTimeMillis() - startedAtMs < POLL_RETRY_SSE_AFTER_MS) {
             val sinceId = initialSinceId()
+            val url = if (supportsLongPoll) {
+                "${normalizedUrl}events/wait?since_id=$sinceId&limit=50&timeout=20"
+            } else {
+                "${normalizedUrl}events?since_id=$sinceId&limit=50"
+            }
             val request = Request.Builder()
-                .url("${normalizedUrl}events?since_id=$sinceId&limit=50")
+                .url(url)
                 .header("Accept", "application/json")
                 .header("Accept-Encoding", "identity")
                 .header("Authorization", "Bearer $bearerToken")
@@ -305,24 +311,36 @@ class BridgeEventStreamClient {
                 pollClient.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         val code = response.code
-                        BridgeDebugLog.warn("POLL", "HTTP $code from $displayHost/events")
+                        if (supportsLongPoll && code == 404) {
+                            supportsLongPoll = false
+                            BridgeDebugLog.info("POLL", "/events/wait unavailable (HTTP 404); using /events every ${POLL_INTERVAL_MS / 1000}s")
+                            return@use
+                        }
+                        BridgeDebugLog.warn("POLL", "HTTP $code from $displayHost")
                         if (code == 401 || code == 403 || code == 404 || code == 503) {
-                            announcedConnected = false
+                            announcedMode = ""
                             onStatus(false, "Bridge error (HTTP $code)")
                             delay(MAX_BACKOFF_MS)
                             return@use
                         }
-                        announcedConnected = false
+                        announcedMode = ""
                         onStatus(false, "Reconnecting to bridge…")
+                        delay(POLL_INTERVAL_MS)
                     } else {
                         val payload = response.body?.string()
                         if (!payload.isNullOrBlank()) {
                             val parsed = runCatching { eventsResponseAdapter.fromJson(payload) }.getOrNull()
                             if (parsed != null) {
-                                if (!announcedConnected) {
-                                    announcedConnected = true
-                                    BridgeDebugLog.info("POLL", "Connected via /events fallback (latest #${parsed.latest_event_id})")
-                                    onStatus(true, "Connected (polling every ${POLL_INTERVAL_MS / 1000}s)")
+                                val modeKey = if (supportsLongPoll) "long" else "poll"
+                                if (announcedMode != modeKey) {
+                                    announcedMode = modeKey
+                                    if (supportsLongPoll) {
+                                        BridgeDebugLog.info("POLL", "Connected via instant /events/wait (latest #${parsed.latest_event_id})")
+                                        onStatus(true, "Connected for instant lock alerts")
+                                    } else {
+                                        BridgeDebugLog.info("POLL", "Connected via /events fallback (latest #${parsed.latest_event_id})")
+                                        onStatus(true, "Connected (polling every ${POLL_INTERVAL_MS / 1000}s)")
+                                    }
                                 }
                                 for (event in parsed.events) {
                                     BridgeDebugLog.info(
@@ -332,21 +350,21 @@ class BridgeEventStreamClient {
                                     onEvent(event)
                                 }
                             } else {
-                                BridgeDebugLog.warn("POLL", "Could not parse /events response")
+                                BridgeDebugLog.warn("POLL", "Could not parse events response")
                             }
+                        }
+                        if (!supportsLongPoll && ctx.isActive) {
+                            delay(POLL_INTERVAL_MS)
                         }
                     }
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
-                announcedConnected = false
+                announcedMode = ""
                 BridgeDebugLog.error("POLL", formatException(e))
                 onStatus(false, "Reconnecting to bridge…")
-            }
-
-            if (ctx.isActive) {
-                delay(POLL_INTERVAL_MS)
+                if (ctx.isActive) delay(POLL_INTERVAL_MS)
             }
         }
 
@@ -359,6 +377,10 @@ class BridgeEventStreamClient {
         append(e.javaClass.simpleName)
         val msg = e.message?.takeIf { it.isNotBlank() }
         if (msg != null) append(": ").append(msg)
+        val frames = e.stackTrace
+            .take(3)
+            .joinToString(" <- ") { "${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
+        if (frames.isNotEmpty()) append(" @ ").append(frames)
         val cause = e.cause
         if (cause != null && cause !== e) {
             append(" (caused by ").append(cause.javaClass.simpleName)

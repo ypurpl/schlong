@@ -643,6 +643,37 @@ async def list_events(
     }
 
 
+@app.get("/events/wait", dependencies=[Depends(require_bearer_token)])
+async def wait_events(
+    since_id: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=200),
+    timeout: int = Query(default=20, ge=1, le=25),
+) -> dict[str, Any]:
+    """Long-poll for new lock events using a standard Content-Length JSON response."""
+    immediate = state.get_events_since(since_id=since_id, limit=limit) if since_id > 0 else []
+    if immediate:
+        return {"latest_event_id": state.latest_event_id, "events": immediate}
+
+    queue = state.subscribe()
+    try:
+        try:
+            event = await asyncio.wait_for(queue.get(), timeout=timeout)
+            collected = [event] if event["id"] > since_id else []
+            # Drain any burst of events already queued
+            while len(collected) < limit:
+                try:
+                    extra = queue.get_nowait()
+                    if extra["id"] > since_id:
+                        collected.append(extra)
+                except asyncio.QueueEmpty:
+                    break
+            return {"latest_event_id": state.latest_event_id, "events": collected}
+        except asyncio.TimeoutError:
+            return {"latest_event_id": state.latest_event_id, "events": []}
+    finally:
+        state.unsubscribe(queue)
+
+
 @app.get("/events/stream", dependencies=[Depends(require_bearer_token)])
 async def stream_events(
     since_id: int = Query(default=0, ge=0),
