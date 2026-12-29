@@ -1,5 +1,7 @@
 package purpl.schlong.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,6 +35,7 @@ import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ColorLens
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Dialpad
@@ -45,6 +49,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -80,10 +85,13 @@ import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import purpl.schlong.data.local.HomeEntity
 import purpl.schlong.data.model.AppConnectionMode
 import purpl.schlong.data.model.LockModelType
 import purpl.schlong.data.model.ThemeMode
+import purpl.schlong.data.remote.BridgeDebugLog
+import purpl.schlong.data.remote.DebugLogLevel
 import purpl.schlong.notifications.LockNotificationHelper
 import purpl.schlong.ui.components.ExpressiveSegmentedPicker
 import purpl.schlong.ui.components.IconActionCardItem
@@ -97,6 +105,9 @@ import purpl.schlong.ui.util.StrongAuthAvailability
 import purpl.schlong.ui.util.checkStrongScreenLockAvailability
 import purpl.schlong.ui.util.rememberScreenLockRequester
 import purpl.schlong.ui.viewmodel.KeystoneUiState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(
@@ -145,6 +156,7 @@ fun SettingsScreen(
     var showCompatibilitySheet by remember { mutableStateOf(false) }
     var debugExpanded by remember { mutableStateOf(uiState.prefs.debugDemoEnabled) }
     var showResetConfirm by remember { mutableStateOf(false) }
+    val debugLogs by BridgeDebugLog.entries.collectAsStateWithLifecycle()
 
     val lockColors = KeystoneThemeTokens.lockColors
     val supportsDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -676,7 +688,7 @@ fun SettingsScreen(
                     title = "Debug & sandbox",
                     subtitle = if (uiState.prefs.debugDemoEnabled) "Demo sandbox currently active"
                     else "Advanced testing tools",
-                    shape = if (debugExpanded) segmentedCardShape(0, 3) else RoundedCornerShape(24.dp),
+                    shape = if (debugExpanded) segmentedCardShape(0, 4) else RoundedCornerShape(24.dp),
                     iconContainerColor = if (uiState.prefs.debugDemoEnabled) lockColors.warningContainer
                     else MaterialTheme.colorScheme.surfaceContainerHigh,
                     iconTint = if (uiState.prefs.debugDemoEnabled) lockColors.warningAccent
@@ -698,12 +710,150 @@ fun SettingsScreen(
                     exit = fadeOut() + shrinkVertically(),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
+                        Surface(
+                            shape = segmentedCardShape(1, 4),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("debug_log_card"),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    IconSquircleBadge(
+                                        icon = Icons.Rounded.Terminal,
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        iconTint = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Live monitor log",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = if (debugLogs.isEmpty()) "No entries yet"
+                                            else "${debugLogs.size} entries · newest first",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            val text = BridgeDebugLog.formatAll()
+                                            if (text.isNotEmpty()) {
+                                                val cm = context.getSystemService(ClipboardManager::class.java)
+                                                cm?.setPrimaryClip(ClipData.newPlainText("Schlong Monitor Log", text))
+                                                onAuthMessage("Copied ${debugLogs.size} log entries")
+                                            }
+                                        },
+                                        enabled = debugLogs.isNotEmpty(),
+                                        modifier = Modifier.testTag("debug_log_copy_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ContentCopy,
+                                            contentDescription = "Copy monitor log",
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            BridgeDebugLog.clear()
+                                            onAuthMessage("Cleared monitor log")
+                                        },
+                                        enabled = debugLogs.isNotEmpty(),
+                                        modifier = Modifier.testTag("debug_log_clear_button"),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Clear monitor log",
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                    ),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    if (debugLogs.isEmpty()) {
+                                        Text(
+                                            text = "No background stream events recorded yet. Enable Live monitoring and connect your bridge to see connection status and errors here.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(14.dp),
+                                        )
+                                    } else {
+                                        val timeFormatter = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 100.dp, max = 260.dp)
+                                                .verticalScroll(rememberScrollState())
+                                                .padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            debugLogs.forEach { entry ->
+                                                val levelColor = when (entry.level) {
+                                                    DebugLogLevel.ERROR -> MaterialTheme.colorScheme.error
+                                                    DebugLogLevel.WARN -> lockColors.warningAccent
+                                                    DebugLogLevel.INFO -> MaterialTheme.colorScheme.primary
+                                                }
+                                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                                    Row(
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
+                                                        Text(
+                                                            text = timeFormatter.format(Date(entry.timestampMillis)),
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = DmMonoFamily),
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        )
+                                                        Text(
+                                                            text = entry.level.label,
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                fontFamily = DmMonoFamily,
+                                                                fontWeight = FontWeight.Bold,
+                                                            ),
+                                                            color = levelColor,
+                                                        )
+                                                        Text(
+                                                            text = entry.source,
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = DmMonoFamily),
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = entry.message,
+                                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = DmMonoFamily),
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         IconToggleCardItem(
                             icon = Icons.Rounded.Science,
                             title = "Demo sandbox mode",
                             subtitle = "Load sample homes & simulated locks for offline testing. Turning off clears demo data.",
                             checked = uiState.prefs.debugDemoEnabled,
-                            shape = segmentedCardShape(1, 3),
+                            shape = segmentedCardShape(2, 4),
                             iconContainerColor = lockColors.warningContainer,
                             iconTint = lockColors.warningAccent,
                             onCheckedChange = { enable ->
@@ -715,7 +865,7 @@ fun SettingsScreen(
                             icon = Icons.Rounded.DeleteSweep,
                             title = "Reset local database",
                             subtitle = "Clear cached homes, locks, codes, and history.",
-                            shape = segmentedCardShape(2, 3),
+                            shape = segmentedCardShape(3, 4),
                             iconContainerColor = MaterialTheme.colorScheme.errorContainer,
                             iconTint = MaterialTheme.colorScheme.error,
                             onClick = { showResetConfirm = true },

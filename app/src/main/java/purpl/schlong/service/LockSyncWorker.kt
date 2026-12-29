@@ -10,6 +10,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import purpl.schlong.data.local.AppPreferences
 import purpl.schlong.data.local.KeystoneDatabase
+import purpl.schlong.data.remote.BridgeDebugLog
 import purpl.schlong.data.repository.SmartLockRepository
 import java.util.concurrent.TimeUnit
 
@@ -25,10 +26,13 @@ class LockSyncWorker(
     override suspend fun doWork(): Result {
         val prefs = AppPreferences(applicationContext)
         val repository = SmartLockRepository(KeystoneDatabase.getInstance(applicationContext), prefs)
+        BridgeDebugLog.info("WRK", "Periodic catch-up sync started")
         return runCatching {
             repository.catchUpBridgeEvents(applicationContext)
+            BridgeDebugLog.info("WRK", "Periodic catch-up sync completed")
             Result.success()
-        }.getOrElse {
+        }.getOrElse { err ->
+            BridgeDebugLog.error("WRK", "${err.javaClass.simpleName}: ${err.message ?: "sync failed"}")
             Result.retry()
         }
     }

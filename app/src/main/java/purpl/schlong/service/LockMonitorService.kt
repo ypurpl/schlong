@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import purpl.schlong.data.local.AppPreferences
 import purpl.schlong.data.local.KeystoneDatabase
 import purpl.schlong.data.model.AppConnectionMode
+import purpl.schlong.data.remote.BridgeDebugLog
 import purpl.schlong.data.remote.BridgeEventStreamClient
 import purpl.schlong.data.repository.SmartLockRepository
 import purpl.schlong.notifications.LockNotificationHelper
@@ -42,6 +43,7 @@ class LockMonitorService : Service() {
         prefs = AppPreferences(applicationContext)
         repository = SmartLockRepository(KeystoneDatabase.getInstance(applicationContext), prefs)
         startInForeground("Connecting to Schlong Bridge…")
+        BridgeDebugLog.info("SVC", "Live monitor service started")
         observeConfigAndStream()
     }
 
@@ -57,10 +59,12 @@ class LockMonitorService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         // Android 15+ dataSync FGS runtime cap — stop cleanly and let WorkManager continue.
+        BridgeDebugLog.warn("SVC", "Foreground service timeout reached; stopping cleanly")
         stopSelf()
     }
 
     override fun onDestroy() {
+        BridgeDebugLog.info("SVC", "Live monitor service stopped")
         streamJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
@@ -104,6 +108,7 @@ class LockMonitorService : Service() {
                 .collect { (enabled, baseUrl, token) ->
                     streamJob?.cancel()
                     if (!enabled || baseUrl.isBlank() || token.isBlank()) {
+                        BridgeDebugLog.info("SVC", "Monitoring disabled or bridge config incomplete; stopping")
                         stopSelf()
                         return@collect
                     }
