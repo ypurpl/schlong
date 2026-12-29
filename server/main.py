@@ -656,6 +656,8 @@ async def stream_events(
     queue = state.subscribe()
 
     async def _gen() -> AsyncIterator[str]:
+        started = time.monotonic()
+        logger.info("SSE client connected (since_id=%d)", effective_since)
         try:
             yield ": connected\n\n"
             if effective_since > 0:
@@ -664,6 +666,7 @@ async def stream_events(
 
             while True:
                 if await request.is_disconnected():
+                    logger.info("SSE client disconnected after %.1fs", time.monotonic() - started)
                     break
                 try:
                     event = await asyncio.wait_for(queue.get(), timeout=EVENT_HEARTBEAT_SECONDS)
@@ -673,6 +676,10 @@ async def stream_events(
                 except asyncio.TimeoutError:
                     yield ": keepalive\n\n"
         except asyncio.CancelledError:
+            logger.info("SSE client stream cancelled after %.1fs", time.monotonic() - started)
+            raise
+        except Exception:
+            logger.exception("SSE stream crashed after %.1fs", time.monotonic() - started)
             raise
         finally:
             state.unsubscribe(queue)
