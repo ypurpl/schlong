@@ -687,19 +687,22 @@ async def stream_events(
 
     async def _gen() -> AsyncIterator[bytes]:
         started = time.monotonic()
-        logger.info("SSE client connected (since_id=%d)", effective_since)
+        last_id = effective_since
+        logger.info("SSE client connected (since_id=%d)", last_id)
         try:
             yield b"retry: 3000\n: connected\n\n"
-            if effective_since > 0:
-                for missed in state.get_events_since(since_id=effective_since, limit=50):
+            if last_id > 0:
+                for missed in state.get_events_since(since_id=last_id, limit=50):
+                    if missed["id"] > last_id:
+                        last_id = missed["id"]
                     yield f"id: {missed['id']}\nevent: lock_event\ndata: {json.dumps(missed)}\n\n".encode("utf-8")
 
             while True:
                 try:
                     event = await asyncio.wait_for(queue.get(), timeout=EVENT_HEARTBEAT_SECONDS)
-                    if event["id"] > effective_since:
-                        effective_since = event["id"]
-                        yield f"id: {effective_since}\nevent: lock_event\ndata: {json.dumps(event)}\n\n".encode("utf-8")
+                    if event["id"] > last_id:
+                        last_id = event["id"]
+                        yield f"id: {last_id}\nevent: lock_event\ndata: {json.dumps(event)}\n\n".encode("utf-8")
                 except asyncio.TimeoutError:
                     yield b": keepalive\n\n"
         except asyncio.CancelledError:
