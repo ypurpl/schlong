@@ -2,20 +2,98 @@ name: Release Android App
 
 on:
   push:
-    tags:
-      - "v*"
+    branches:
+      - main
+    paths:
+      - "app/build.gradle.kts"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0.0)"
-        required: true
+        description: "Optional release tag override (defaults to v<versionName>)"
+        required: false
         type: string
 
 permissions:
   contents: write
 
 jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.version.outputs.should_release }}
+      tag: ${{ steps.version.outputs.tag }}
+      version_name: ${{ steps.version.outputs.version_name }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Detect version change
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          extract_version() {
+            grep -E '^[[:space:]]*versionName[[:space:]]*=' "$1" \
+              | head -n 1 \
+              | sed -E 's/.*"([^"]+)".*/\1/' \
+              || true
+          }
+
+          VERSION_NAME="$(extract_version app/build.gradle.kts)"
+          if [ -z "$VERSION_NAME" ]; then
+            echo "::error::Could not read versionName from app/build.gradle.kts"
+            exit 1
+          fi
+          if ! echo "$VERSION_NAME" | grep -Eq '^[0-9A-Za-z._+-]+$'; then
+            echo "::error::Invalid versionName format: ${VERSION_NAME}"
+            exit 1
+          fi
+
+          SHOULD_RELEASE="false"
+          TAG_NAME="v${VERSION_NAME}"
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            SHOULD_RELEASE="true"
+            if [ -n "$INPUT_TAG" ]; then
+              if ! echo "$INPUT_TAG" | grep -Eq '^[0-9A-Za-z._+-]+$'; then
+                echo "::error::Invalid tag input format: ${INPUT_TAG}"
+                exit 1
+              fi
+              TAG_NAME="$INPUT_TAG"
+            fi
+          else
+            if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+              PREV_FILE="$(mktemp)"
+              if git show HEAD~1:app/build.gradle.kts > "$PREV_FILE" 2>/dev/null; then
+                PREV_VERSION="$(extract_version "$PREV_FILE")"
+              else
+                PREV_VERSION=""
+              fi
+              rm -f "$PREV_FILE"
+            else
+              PREV_VERSION=""
+            fi
+
+            if [ "$VERSION_NAME" != "$PREV_VERSION" ]; then
+              SHOULD_RELEASE="true"
+              echo "Detected versionName change: ${PREV_VERSION:-<none>} -> ${VERSION_NAME}"
+            else
+              echo "versionName unchanged (${VERSION_NAME}); skipping release."
+            fi
+          fi
+
+          echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+
   build-and-release:
+    needs: check-version
+    if: needs.check-version.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -55,14 +133,12 @@ jobs:
           ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon
 
       - name: Prepare versioned release artifacts
-        id: artifacts
         env:
-          TAG_NAME: ${{ github.event.inputs.tag || github.ref_name }}
+          TAG_NAME: ${{ needs.check-version.outputs.tag }}
         run: |
           mkdir -p release-assets
           cp app/build/outputs/apk/release/app-release.apk "release-assets/schlong-${TAG_NAME}.apk"
           cp app/build/outputs/bundle/release/app-release.aab "release-assets/schlong-${TAG_NAME}.aab"
-          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Cleanup keystore
         if: always()
@@ -71,8 +147,9 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.artifacts.outputs.tag }}
-          name: "Schlong ${{ steps.artifacts.outputs.tag }}"
+          tag_name: ${{ needs.check-version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: "Schlong ${{ needs.check-version.outputs.tag }}"
           generate_release_notes: true
           files: |
             release-assets/*.apk
